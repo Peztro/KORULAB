@@ -25,14 +25,40 @@ supabase db push --remote             # aplica las nuevas, en orden
 - No edites una migración ya aplicada: crea una nueva.
 - Al final de cada migración nueva, cópiala también al final de
   `schema.sql` (el esquema completo para instalar desde cero).
-- `supabase start`, `supabase db dump` y las pruebas locales necesitan
-  Docker Desktop.
+- La primera migración, `20261001000000_esquema_base.sql`, es la **línea
+  base**: el esquema que existía antes de usar migraciones. En el proyecto
+  real ya estaba y solo se marcó como aplicada. Sirve para que la base
+  local se pueda crear desde cero.
+
+### Base local y pruebas del SQL
+
+Necesitan Docker Desktop abierto.
+
+```powershell
+supabase start -x imgproxy,mailpit,studio,edge-runtime,logflare,vector,supavisor,postgres-meta
+supabase test db          # corre supabase/tests/*.test.sql (pgTAP)
+supabase db reset         # vuelve a crear la base local con todas las migraciones
+supabase stop             # apaga la base local
+```
+
+- La base local usa los puertos **553xx** (no los 543xx por defecto),
+  porque Windows tiene reservado el rango 54274–54373.
+- Sin `--remote`, los comandos van a la base local; con `--remote`, al
+  proyecto real.
+- `supabase/tests/economia_misiones_retos.test.sql` prueba con 37
+  comprobaciones las reglas que dan o quitan ekostrellas: actividades,
+  repeticiones, compras, ayudas, doble de ekostrellas, tope de juegos,
+  partidas en ráfaga, misiones, retos entre amigos y permisos (sin sesión,
+  anon, solo profes). Todo corre en una transacción que se deshace.
+- Al cambiar una regla de economía, misiones o retos, actualiza o agrega
+  pruebas ahí y corre `supabase test db` antes de `db push --remote`.
 - Hasta el 10 de diciembre de 2026 las migraciones se aplicaban a mano en el
   SQL Editor. Ese día se renombraron a 14 dígitos y se marcaron como
   aplicadas con `supabase migration repair`.
 
 | Archivo | Qué agrega |
 |---|---|
+| `20261001000000_esquema_base` | Línea base: perfiles, Korublog, PQRS, lecciones y cursos de profes, diario, progreso. |
 | `20261009` – `20261017` | Avisos y PQRS, borrar cuentas, fijar publicaciones, tiempo real, perfil público, género, portada, ocultar correos. |
 | `20261124`, `20261125` | Fotos de perfil en Storage. |
 | `20261126` – `20261128` | Amigos y chats, imágenes en chats, amistades automáticas por rol. |

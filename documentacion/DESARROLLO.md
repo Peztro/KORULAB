@@ -52,7 +52,12 @@ test/
 ├── servicios/                   progreso, Koru, recordatorios, biometría...
 ├── widgets/                     botón de chats, Explora inicio
 └── visual/                      pruebas de pantallas con imágenes de referencia
+
+supabase/tests/                  pruebas del SQL con pgTAP (supabase test db)
 ```
+
+Las pruebas del SQL necesitan Docker Desktop y la base local encendida;
+los pasos están en [BASE_DE_DATOS.md](BASE_DE_DATOS.md#base-local-y-pruebas-del-sql).
 
 ## Convenciones
 

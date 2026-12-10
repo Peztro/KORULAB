@@ -3,6 +3,10 @@
 ## 10 de diciembre de 2026
 
 ### Técnico
+- Pruebas del SQL con pgTAP (`supabase/tests/`, 37 comprobaciones de
+  economía, misiones, retos y permisos) sobre una base local con Docker.
+  Para poder crearla desde cero se agregó la migración de línea base
+  `20261001000000_esquema_base.sql`, y la base local usa los puertos 553xx.
 - La documentación pasó a `korulab/documentacion/`, dentro del repositorio.
 - `enviar-push` ya no acepta llamadas de cualquiera: exige la clave
   compartida `x-push-secreto` que envía el disparador (migración
