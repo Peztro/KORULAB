@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -685,6 +684,17 @@ class DBService {
           'photos': photosByEntry[entry['id'] as int] ?? <Uint8List>[],
         },
     ];
+  }
+
+  /// Cuántas entradas tiene el diario ecológico de [username].
+  static Future<int> countEcoJournalEntries(String username) async {
+    final rows = _rows(
+      await _db
+          .from(ecoJournalEntryTable)
+          .select('id')
+          .eq('username', normalizeUsername(username)),
+    );
+    return rows.length;
   }
 
   static Future<void> addEcoJournalEntry({
@@ -1380,7 +1390,7 @@ class DBService {
         'reset-student-password',
         body: {
           'username': normalizeUsername(username),
-          if (contrasena != null) 'password': contrasena,
+          'password': ?contrasena,
         },
       );
       final data = response.data;
@@ -1679,6 +1689,9 @@ class DBService {
     _cachedUsername = null;
     SesionActual.instancia.limpiar();
     KoruControlador.instancia.reiniciar();
+    // La huella de la cuenta anterior no vale para esta: si la nueva la
+    // tiene activada, el inicio la pedirá.
+    BiometricAuthService.olvidarVerificacion();
     final username = await getSessionUsername() ?? normalizeUsername(savedName);
     _cachedUsername = username;
     return username;

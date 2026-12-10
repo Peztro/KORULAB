@@ -9,7 +9,7 @@ import '../servicio_bd.dart';
 
 /// Amigos y mensajes privados sobre Supabase.
 /// Las reglas (quién puede escribir a quién) están en la base de datos:
-/// supabase/migrations/20261126_amigos_y_chats.sql.
+/// supabase/migrations/20261126000000_amigos_y_chats.sql.
 class ServicioChat {
   ServicioChat._();
 
@@ -76,6 +76,7 @@ class ServicioChat {
       'pending' => 'Ya le enviaste una solicitud a @$username.',
       'friends' => 'Tú y @$username ya son amigos.',
       'self' => 'No puedes agregarte a ti mismo.',
+      'blocked' => 'No puedes enviarle una solicitud a @$username.',
       _ => 'No se encontró a @$username.',
     };
   }

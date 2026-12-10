@@ -1,6 +1,6 @@
 import 'dart:math';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
@@ -9,6 +9,7 @@ import '../../tema/tema_korulab.dart';
 import '../../widgets/boton_inicio.dart';
 import 'escenario_gotas.dart';
 import 'fin_de_juego.dart';
+import '../../servicios/servicio_sonidos.dart';
 
 /// Salva las gotas: mueve la planta para atrapar el agua limpia y esquiva
 /// las gotas contaminadas. Cada gota limpia que cae al suelo cuesta una vida.
@@ -232,13 +233,17 @@ class _JuegoGotasState extends State<JuegoGotas> with TickerProviderStateMixin {
         ),
       );
     }
-    if (cambio > 0) HapticFeedback.selectionClick();
+    if (cambio > 0) {
+      HapticFeedback.selectionClick();
+      sonar(SonidoKoru.toque);
+    }
   }
 
   void _perderVidas(int cuantas, double x, {required bool vibrar}) {
     _vidas -= cuantas;
     _etiquetas.add(_Etiqueta('-$cuantas ❤', const Color(0xFFD32F2F), x));
     if (vibrar) HapticFeedback.mediumImpact();
+    sonar(SonidoKoru.incorrecto);
     _golpe = 1;
   }
 

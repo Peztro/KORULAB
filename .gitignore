@@ -52,3 +52,6 @@ test/visual/failures/
 
 # Configuración de Firebase (no se sube al repositorio)
 /android/app/google-services.json
+
+# Supabase CLI
+supabase/.temp/

@@ -1,6 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:vibration/vibration.dart';
+import 'servicios/servicio_sonidos.dart';
 
 /// Pide confirmación antes de salir de una lección en curso.
 class LeaveLessonGuard extends StatelessWidget {
@@ -47,6 +48,7 @@ class LeaveLessonGuard extends StatelessWidget {
 
 /// Vibración de duración media (300 ms) al responder mal.
 Future<void> vibrateOnWrongAnswer() async {
+  sonar(SonidoKoru.incorrecto);
   try {
     if (await Vibration.hasVibrator()) {
       await Vibration.vibrate(duration: 300);

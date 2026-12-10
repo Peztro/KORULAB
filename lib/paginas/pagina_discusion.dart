@@ -1,10 +1,12 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../servicio_bd.dart';
 import '../modelos/imagen_perfil.dart';
 import '../tema/tema_korulab.dart';
 import '../widgets/ui_koru.dart';
 import '../modelos/modelos_discusion.dart';
 import '../widgets/boton_inicio.dart';
+import '../servicios/servicio_seguridad.dart';
+import '../widgets/seguridad_ui.dart';
 
 class DiscussionPage extends StatefulWidget {
   final DiscussionSpace space;
@@ -38,6 +40,39 @@ class _DiscussionPageState extends State<DiscussionPage> {
       widget.isTeacher ||
       DBService.normalizeUsername(widget.space.authorHandle) ==
           DBService.normalizeUsername(widget.username);
+
+  bool _esMio(String handle) =>
+      DBService.normalizeUsername(handle) ==
+      DBService.normalizeUsername(widget.username);
+
+  /// A profes y admins no se los bloquea.
+  static bool _bloqueable(String rol) => rol != 'teacher' && rol != 'admin';
+
+  /// Reportar o bloquear a quien escribió algo.
+  Future<void> _seguridad(
+    String accion, {
+    required TipoReporte tipo,
+    required int? id,
+    required String autor,
+    required String handle,
+  }) async {
+    if (accion == 'report') {
+      await mostrarDialogoReporte(context, tipo: tipo, objetoId: id);
+    } else if (accion == 'block') {
+      final bloqueado = await confirmarBloqueo(
+        context,
+        usuario: handle,
+        nombre: autor,
+      );
+      if (!bloqueado || !mounted) return;
+      // Si bloqueaste al autor de la publicación, sal de ella.
+      if (tipo == TipoReporte.publicacion) {
+        Navigator.of(context).pop();
+      } else {
+        setState(() {});
+      }
+    }
+  }
 
   bool _canManageReply(DiscussionReply reply) =>
       widget.isAdmin ||
@@ -303,7 +338,16 @@ class _DiscussionPageState extends State<DiscussionPage> {
             name: name,
             photo: photo,
           ),
-          child: KoruAvatar(image: photo?.provider, name: name, radius: radius),
+          child: Semantics(
+            button: true,
+            label: 'Ver perfil de $name',
+            excludeSemantics: true,
+            child: KoruAvatar(
+              image: photo?.provider,
+              name: name,
+              radius: radius,
+            ),
+          ),
         ),
         const SizedBox(width: 10),
         Expanded(
@@ -348,21 +392,39 @@ class _DiscussionPageState extends State<DiscussionPage> {
       appBar: AppBar(
         title: const Text('Discusión'),
         actions: [
-          if (_canManageSpace)
-            PopupMenuButton<String>(
-              tooltip: 'Administrar publicación',
-              onSelected: (action) {
-                if (action == 'edit') _editSpace();
-                if (action == 'delete') _deleteSpace();
-              },
-              itemBuilder: (_) => const [
+          PopupMenuButton<String>(
+            tooltip: 'Más opciones',
+            onSelected: (action) {
+              if (action == 'edit') _editSpace();
+              if (action == 'delete') _deleteSpace();
+              _seguridad(
+                action,
+                tipo: TipoReporte.publicacion,
+                id: space.id,
+                autor: space.author,
+                handle: space.authorHandle,
+              );
+            },
+            itemBuilder: (_) => [
+              if (_canManageSpace) ...const [
                 PopupMenuItem(value: 'edit', child: Text('Editar publicación')),
                 PopupMenuItem(
                   value: 'delete',
                   child: Text('Eliminar publicación'),
                 ),
               ],
-            ),
+              if (!_esMio(space.authorHandle))
+                const PopupMenuItem(
+                  value: 'report',
+                  child: Text('Reportar publicación'),
+                ),
+              if (!_esMio(space.authorHandle) && _bloqueable(space.authorRole))
+                const PopupMenuItem(
+                  value: 'block',
+                  child: Text('Bloquear al autor'),
+                ),
+            ],
+          ),
           const BotonInicio(),
         ],
       ),
@@ -427,7 +489,10 @@ class _DiscussionPageState extends State<DiscussionPage> {
                     ),
                   )
                 else
-                  for (final reply in space.replies) _replyBubble(theme, reply),
+                  // Los comentarios de personas que bloqueaste no se ven.
+                  for (final reply in space.replies)
+                    if (!ServicioSeguridad.estaBloqueado(reply.authorHandle))
+                      _replyBubble(theme, reply),
               ],
             ),
           ),
@@ -519,29 +584,46 @@ class _DiscussionPageState extends State<DiscussionPage> {
               role: reply.authorRole,
               photo: reply.authorPhoto,
               radius: 16,
-              trailing: canManageReply
-                  ? PopupMenuButton<String>(
-                      tooltip: 'Administrar comentario',
-                      icon: Icon(
-                        Icons.more_horiz_rounded,
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                      onSelected: (action) {
-                        if (action == 'edit') _editReply(reply);
-                        if (action == 'delete') _deleteReply(reply);
-                      },
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(
-                          value: 'edit',
-                          child: Text('Editar comentario'),
-                        ),
-                        PopupMenuItem(
-                          value: 'delete',
-                          child: Text('Eliminar comentario'),
-                        ),
-                      ],
-                    )
-                  : null,
+              trailing: PopupMenuButton<String>(
+                tooltip: 'Más opciones',
+                icon: Icon(
+                  Icons.more_horiz_rounded,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                onSelected: (action) {
+                  if (action == 'edit') _editReply(reply);
+                  if (action == 'delete') _deleteReply(reply);
+                  _seguridad(
+                    action,
+                    tipo: TipoReporte.respuesta,
+                    id: reply.id,
+                    autor: reply.author,
+                    handle: reply.authorHandle,
+                  );
+                },
+                itemBuilder: (_) => [
+                  if (canManageReply) ...const [
+                    PopupMenuItem(
+                      value: 'edit',
+                      child: Text('Editar comentario'),
+                    ),
+                    PopupMenuItem(
+                      value: 'delete',
+                      child: Text('Eliminar comentario'),
+                    ),
+                  ],
+                  if (!mine)
+                    const PopupMenuItem(
+                      value: 'report',
+                      child: Text('Reportar comentario'),
+                    ),
+                  if (!mine && _bloqueable(reply.authorRole))
+                    const PopupMenuItem(
+                      value: 'block',
+                      child: Text('Bloquear al autor'),
+                    ),
+                ],
+              ),
             ),
             const SizedBox(height: 8),
             Padding(

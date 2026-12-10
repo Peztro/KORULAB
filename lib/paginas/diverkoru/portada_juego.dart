@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../juegos/datos_juegos.dart';
 import '../../juegos/records_diverkoru.dart';

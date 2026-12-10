@@ -1,0 +1,73 @@
+# Historial de cambios
+
+## 10 de diciembre de 2026
+
+### Técnico
+- La documentación pasó a `korulab/documentacion/`, dentro del repositorio.
+- `enviar-push` ya no acepta llamadas de cualquiera: exige la clave
+  compartida `x-push-secreto` que envía el disparador (migración
+  `20261210000000_push_con_secreto.sql`, secreto `PUSH_SECRETO`).
+- Migraciones con la CLI de Supabase: se renombraron a versión de 14
+  dígitos (había tres con `20261010`), el proyecto quedó enlazado y
+  `supabase/.temp/` entró al `.gitignore`.
+- Se dividieron los tres archivos más grandes, solo moviendo código, sin
+  cambios de funcionamiento:
+  - `pagina_inicio.dart`: de 2094 a 957 líneas, más `inicio/`.
+  - `paginas_soporte.dart`: de 2366 a 61 líneas, más `soporte/`.
+  - `pagina_mensajes.dart`: de 1943 a 686 líneas, más `mensajes/`.
+- Migración a `material_ui`: 82 archivos dejan `flutter/material.dart`,
+  `google_fonts` sube a 9.0.0 y `flutter analyze` queda sin avisos.
+- Misiones del día pasó a "¿Qué hacemos hoy?" con estilo de mosaico, y Mis
+  logros pasó a DiverKoru.
+
+## 2 de diciembre de 2026
+
+### Para estudiantes
+- **Explicaciones.** En quiz y completar, al responder aparece el "¿Por
+  qué?" de la respuesta correcta. Al terminar cualquier actividad aparece la
+  tarjeta "Lo que aprendiste". Las 9 unidades de fábrica traen 80
+  explicaciones (53 de preguntas y 27 de actividades).
+- **Misiones** diarias (3, una de ellas rotativa) y semanales (4), con
+  ekostrellas que paga el servidor.
+- **Logros**: 17 insignias de bronce, plata y oro.
+- **Retos entre amigos** en DiverKoru: retar, aceptar, jugar, ganar 10 ⭐ y
+  recibir notificaciones.
+- **Tareas**: tarjeta en Inicio, lista con el avance y botón para ir a la
+  unidad.
+- **Sonidos** propios (11 efectos), con interruptor en Ajustes.
+- **Aviso de sin conexión** en toda la app. Las lecciones pendientes se
+  reenvían solas al volver la conexión.
+- **Accesibilidad**: etiquetas para el lector de pantalla en opciones de
+  respuesta, cartas de memoria, tarjetas de relacionar, canecas, avatares,
+  fotos, misiones y logros.
+
+### Para profes
+- Campo **Explicación** en cada pregunta y **Explicación general** en cada
+  actividad del editor de unidades.
+- **Tareas** con fecha límite y estado de entrega por estudiante.
+- **Panel de cursos**: avance por estudiante, preguntas que más falla el
+  grupo y copia del informe como CSV.
+
+### Técnico
+- Migración `20261206000000_misiones_retos_tareas.sql`, también añadida al final
+  de `schema.sql`. **Hay que aplicarla en Supabase.**
+- Notificaciones push: `ServicioPush` deja `getToken`/`onTokenRefresh`
+  (deprecados) y usa `register()`/`onRegistered`, que entregan el FID.
+  `enviar-push` envía con `fid` o con `token` según `plataforma`.
+- `enviar-push`: avisos de reto nuevo, reto decidido y tarea nueva. **Hay
+  que volver a desplegarla.**
+- Paquetes nuevos: `connectivity_plus`, `just_audio` y `audio_session` (`audioplayers` no compila con Android Gradle Plugin 9).
+- Servicios nuevos: `servicio_conexion`, `servicio_sonidos`,
+  `servicio_misiones`, `servicio_logros`, `servicio_retos` y
+  `servicio_tareas`.
+- `ProgressStats.referenciaDe()` (antes privado) y `reintentarPendientes()`.
+- Nuevas pruebas en `test/funciones_nuevas_test.dart`.
+- Documentación reescrita. La anterior quedó en `documentacion/_archivo/`.
+
+## Hasta noviembre de 2026
+
+Resumen de lo que ya existía (ver las migraciones para el detalle):
+economía en el servidor (20261205), bloqueos y reportes (20261204),
+notificaciones push (20261201–02), ranking de DiverKoru (20261129–30),
+amigos y chats (20261126–28), fotos de perfil en Storage (20261124–25),
+perfil público, portada, avisos y PQRS (20261009–17).

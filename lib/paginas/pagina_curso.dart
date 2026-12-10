@@ -1,8 +1,9 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../tema/tema_korulab.dart';
 import '../servicios/koru_controlador.dart';
+import '../widgets/actividad_ui.dart';
 import '../widgets/celebracion.dart';
 import '../widgets/koru_mascota.dart';
 import '../widgets/ui_koru.dart';
@@ -15,6 +16,7 @@ import '../paginas/pagina_ordenar.dart';
 import '../servicios/estadisticas_progreso.dart';
 import '../widgets/boton_inicio.dart';
 import '../widgets/boton_tienda.dart';
+import '../servicios/servicio_sonidos.dart';
 
 String _activityLabel(ActivityType t) {
   switch (t) {
@@ -328,6 +330,9 @@ class ResultScreen extends StatefulWidget {
   final VoidCallback onRetry;
   final String activityName;
 
+  /// Explicación general de la actividad ("Lo que aprendiste").
+  final String? explicacion;
+
   const ResultScreen({
     super.key,
     required this.score,
@@ -335,6 +340,7 @@ class ResultScreen extends StatefulWidget {
     this.incorrectAttempts = 0,
     required this.onRetry,
     required this.activityName,
+    this.explicacion,
   });
 
   @override
@@ -361,6 +367,11 @@ class _ResultScreenState extends State<ResultScreen>
   @override
   void initState() {
     super.initState();
+    sonar(switch (_nivel) {
+      _Nivel.perfecto => SonidoKoru.perfecto,
+      _Nivel.practicar => SonidoKoru.fin,
+      _ => SonidoKoru.completado,
+    });
     // Koru lo comentará al volver a Inicio.
     unawaited(
       KoruControlador.instancia.reaccionar(switch (_nivel) {
@@ -601,6 +612,13 @@ class _ResultScreenState extends State<ResultScreen>
                     ],
                   ),
                 ),
+                if (widget.explicacion != null) ...[
+                  const SizedBox(height: 18),
+                  FadeTransition(
+                    opacity: _tramo(0.55, 0.85),
+                    child: TarjetaLoQueAprendiste(texto: widget.explicacion!),
+                  ),
+                ],
                 const SizedBox(height: 26),
                 FadeTransition(
                   opacity: _tramo(0.65, 1.0),

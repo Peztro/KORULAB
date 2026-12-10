@@ -1,0 +1,152 @@
+# Base de datos (Supabase)
+
+Proyecto: `rnsxdjmywwweqkrxasjg.supabase.co`. La app usa la llave pública
+(*publishable*), que puede ir en el código. La seguridad depende de las
+reglas por fila (RLS) y de las funciones `security definer`.
+
+- `supabase/schema.sql`: **esquema completo**, con todas las
+  migraciones aplicadas en orden. Sirve para montar un proyecto nuevo desde
+  cero.
+- `supabase/migrations/`: cada cambio por separado, para aplicarlo
+  sobre un proyecto que ya existe.
+
+## Migraciones
+
+Se aplican con la **CLI de Supabase** (el proyecto ya está enlazado con
+`supabase link`). Cada archivo se llama `AAAAMMDDhhmmss_nombre.sql` y
+indica de cuál depende.
+
+```powershell
+supabase migration new nombre_corto   # crea la migración vacía con la versión
+supabase migration list --remote      # qué está aplicado en el servidor
+supabase db push --remote             # aplica las nuevas, en orden
+```
+
+- No edites una migración ya aplicada: crea una nueva.
+- Al final de cada migración nueva, cópiala también al final de
+  `schema.sql` (el esquema completo para instalar desde cero).
+- `supabase start`, `supabase db dump` y las pruebas locales necesitan
+  Docker Desktop.
+- Hasta el 10 de diciembre de 2026 las migraciones se aplicaban a mano en el
+  SQL Editor. Ese día se renombraron a 14 dígitos y se marcaron como
+  aplicadas con `supabase migration repair`.
+
+| Archivo | Qué agrega |
+|---|---|
+| `20261009` – `20261017` | Avisos y PQRS, borrar cuentas, fijar publicaciones, tiempo real, perfil público, género, portada, ocultar correos. |
+| `20261124`, `20261125` | Fotos de perfil en Storage. |
+| `20261126` – `20261128` | Amigos y chats, imágenes en chats, amistades automáticas por rol. |
+| `20261129`, `20261130` | Ranking de DiverKoru. |
+| `20261201`, `20261202` | Notificaciones push (mensajes, avisos, amistades, Korublog). |
+| `20261203` | El progreso de aprendizaje es privado en el perfil público. |
+| `20261204` | Bloqueos y reportes. |
+| `20261205000000_economia_en_servidor` | Ekostrellas, racha, tienda y partidas controladas por el servidor. |
+| `20261206000000_misiones_retos_tareas` | Misiones, retos entre amigos, tareas, respuestas por pregunta y funciones del panel del profe. |
+| `20261210000000_push_con_secreto` | El disparador de push envía la clave de Vault `push_secreto`; `enviar-push` rechaza llamadas sin ella. |
+
+
+## Tablas
+
+| Tabla | Contenido | Quién la lee o escribe |
+|---|---|---|
+| `profiles` | Usuario, nombre, rol, fotos, biografía... | Cada uno la suya; el staff, todas. Datos públicos en la vista `public_profiles`. |
+| `profile_private` | Correo. | Solo el dueño o el admin. |
+| `teacher_courses` | Unidades: título y `activities` (JSON). | Todos leen; el profe autor o el admin editan. |
+| `teacher_lessons` | Lecciones sueltas (Ruta Eko o Ekonsejos). | Igual que la anterior. |
+| `user_progress` | Copia del progreso (JSON) para sincronizar teléfonos. | El dueño; el staff lee. |
+| `economia` | Ekostrellas, racha, último día, inventario. | **Solo funciones.** |
+| `ganancias` | Cada vez que se ganan estrellas: `origen` (`actividad`, `juego`, `mision`, `reto`), `referencia` y `dia`. Evita cobrar dos veces. | **Solo funciones.** |
+| `partidas` | Partidas de DiverKoru (juego, valor, fecha). | **Solo funciones.** |
+| `diverkoru_records` | Mejor marca por juego (ranking). | Funciones; ranking por RPC. |
+| `retos_amigos` | Retos: retador, retado, juego, marca, estado y vencimiento. | Cada parte ve los suyos; se cambian solo con funciones. |
+| `tareas` | Tarea: profe, unidad (`curso_id`), título, instrucciones, fecha límite. | Todos leen; el staff crea las suyas; el autor o el admin editan. |
+| `respuestas_actividad` | Cada respuesta de quiz o completar: referencia, pregunta, correcta. | Cada uno inserta las suyas; el staff lee. |
+| `discussion_spaces`, `discussion_replies` | Korublog. | Autenticados; el staff modera. |
+| `eco_journal_entries`, `eco_journal_photos` | Diario de retos ecológicos. | El dueño. |
+| `friendships`, `direct_messages` | Amigos y chats. | Las partes. |
+| `bloqueos`, `reportes` | Moderación. | Funciones y staff. |
+| `messages`, `support_requests` | Avisos generales y PQRS. | Según el rol. |
+| `push_tokens`, `push_enviados` | Teléfonos y avisos ya enviados. | Solo funciones y la Edge Function. |
+
+## Economía
+
+Todo lo que da o gasta ekostrellas pasa por estas funciones. El día se cuenta
+en hora de Colombia (`hoy_colombia()`) y la semana va de lunes a domingo
+(`semana_colombia()`).
+
+| Función | Qué hace | Topes |
+|---|---|---|
+| `mi_economia()` | Saldo, racha e inventario. Aplica protectores si faltaste días. | — |
+| `registrar_actividad(ref, correctas, total)` | Racha y estrellas por actividad. | 50 ⭐ la primera vez; al repetir, 10 ⭐ una vez al día. Se dobla con el multiplicador. |
+| `registrar_partida(juego, valor)` | Récord y estrellas por partida. | 60 ⭐ al día en juegos; rechaza marcas imposibles y envíos seguidos (10 s). |
+| `comprar(producto)`, `usar_ayuda(producto)` | Tienda con precios del servidor. | — |
+| `mis_misiones()` | Misiones vigentes con su progreso, calculado desde `ganancias`, `partidas` y `eco_journal_entries`. | — |
+| `reclamar_mision(id)` | Cobra una misión cumplida. | Una vez por día (diarias) o por semana (semanales). |
+| `resolver_mis_retos()` | Decide los retos aceptados con la primera partida jugada después de aceptar y paga al ganador. | 10 ⭐ por reto, máximo 30 ⭐ al día. |
+
+Las misiones están definidas en `_misiones_vigentes()`. Para cambiar metas o
+premios, edita esa función.
+
+## Retos entre amigos
+
+- `crear_reto(amigo, juego)`: solo entre amigos aceptados y sin bloqueos. La
+  marca es la **última partida real** del retador en ese juego (de los
+  últimos 30 minutos). Permite 10 retos al día y uno abierto por amigo y
+  juego.
+- `responder_reto(id, aceptar)` y `mis_retos()`.
+- Estados: `pendiente` → `aceptado` → `ganado` o `perdido` (desde el punto de
+  vista del retado), o bien `rechazado` o `vencido` (3 días).
+
+## Panel del profe
+
+- `avance_curso(referencias[])`: por estudiante, cuántas de esas actividades
+  completó, cuándo terminó todas (`completo_el`) y su última actividad. Lo
+  calcula con `ganancias`.
+- `resumen_respuestas(referencias[])`: preguntas con intentos, fallos y
+  número de estudiantes.
+- Ambas exigen `is_staff()`.
+
+## Notificaciones push
+
+La base de datos avisa a la Edge Function `enviar-push` con disparadores
+`pedir_push` (usa `pg_net`). La función vuelve a leer la fila con permisos
+de servidor, anota lo enviado en `push_enviados` y manda el aviso por
+Firebase.
+
+| Evento | A quién |
+|---|---|
+| `direct_messages` | Destinatario del mensaje |
+| `messages` | Destinatario o todos |
+| `friendships` / `friendships_aceptada` | Quien recibe la solicitud / quien la envió |
+| `discussion_replies` | Autor de la publicación |
+| `retos_amigos` *(nuevo)* | El retado |
+| `retos_amigos_resuelto` *(nuevo)* | El retador |
+| `tareas` *(nuevo)* | Todos los estudiantes |
+
+**Dirección de cada teléfono.** La app guarda en `push_tokens` el ID de
+instalación de Firebase (FID) con `plataforma = 'android_fid'`, y la
+función lo envía en el campo `fid` de FCM. Los teléfonos que aún tienen la
+versión anterior de la app guardaron un token con `plataforma = 'android'`
+y se les envía en `token`. Si un usuario ya tiene algún FID, sus tokens
+antiguos se ignoran para que no le llegue el aviso dos veces.
+
+**Solo la base de datos puede llamarla.** El disparador lee la clave
+`push_secreto` del Vault y la envía en la cabecera `x-push-secreto`; la
+función la compara con su secreto `PUSH_SECRETO` y responde 401 si no
+coincide. Las dos claves deben ser iguales. Si se cambia una, hay que
+cambiar la otra.
+
+Para desplegar:
+
+```powershell
+supabase functions deploy enviar-push --no-verify-jwt
+```
+
+Secretos que necesita: `FIREBASE_SERVICE_ACCOUNT` (el JSON de la cuenta de
+servicio de Firebase) y `PUSH_SECRETO`.
+
+## Otras Edge Functions
+
+- `reset-student-password`: un profe restablece la contraseña de un
+  estudiante, o un admin la de estudiantes y profes. Marca la cuenta para
+  que la persona cree una contraseña nueva al entrar.

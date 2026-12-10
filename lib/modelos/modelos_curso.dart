@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../datos/catalogo_cursos.dart';
 
 // Convierte un id de progreso ("curso:actividad") en un nombre legible.
@@ -36,7 +36,15 @@ class Course {
 abstract class LessonActivity {
   final String title;
   final ActivityType type;
-  const LessonActivity({required this.title, required this.type});
+
+  /// Explicación general que se muestra al terminar la actividad
+  /// ("Lo que aprendiste"). Opcional.
+  final String? explanation;
+  const LessonActivity({
+    required this.title,
+    required this.type,
+    this.explanation,
+  });
 }
 
 enum ActivityType { quiz, matching, memory, fillBlank, sorting }
@@ -44,8 +52,11 @@ enum ActivityType { quiz, matching, memory, fillBlank, sorting }
 // Actividad de tipo cuestionario múltiple - los usuarios responden preguntas seleccionando opciones
 class QuizActivity extends LessonActivity {
   final List<Question> questions;
-  const QuizActivity({required super.title, required this.questions})
-    : super(type: ActivityType.quiz);
+  const QuizActivity({
+    required super.title,
+    required this.questions,
+    super.explanation,
+  }) : super(type: ActivityType.quiz);
 }
 
 // Representa una pregunta individual con opciones y respuesta correcta
@@ -53,18 +64,25 @@ class Question {
   final String prompt;
   final List<String> options;
   final int answerIndex;
+
+  /// Por qué la respuesta correcta es la correcta. Se muestra al responder.
+  final String? explanation;
   const Question({
     required this.prompt,
     required this.options,
     required this.answerIndex,
+    this.explanation,
   });
 }
 
 // Actividad de relacionar - los usuarios emparejan términos con sus definiciones
 class MatchingActivity extends LessonActivity {
   final List<MatchPair> pairs;
-  const MatchingActivity({required super.title, required this.pairs})
-    : super(type: ActivityType.matching);
+  const MatchingActivity({
+    required super.title,
+    required this.pairs,
+    super.explanation,
+  }) : super(type: ActivityType.matching);
 }
 
 // Representa un par de término y definición para actividades de relacionar
@@ -77,8 +95,11 @@ class MatchPair {
 // Actividad de memoria - juego tipo memorama para recordar parejas de elementos
 class MemoryActivity extends LessonActivity {
   final List<MemoryCard> cards;
-  const MemoryActivity({required super.title, required this.cards})
-    : super(type: ActivityType.memory);
+  const MemoryActivity({
+    required super.title,
+    required this.cards,
+    super.explanation,
+  }) : super(type: ActivityType.memory);
 }
 
 // Representa una tarjeta individual en el juego de memoria con emoji y etiqueta
@@ -91,8 +112,11 @@ class MemoryCard {
 // Actividad de completar espacios - los usuarios rellenan los blancos en oraciones
 class FillBlankActivity extends LessonActivity {
   final List<FillBlankQuestion> questions;
-  const FillBlankActivity({required super.title, required this.questions})
-    : super(type: ActivityType.fillBlank);
+  const FillBlankActivity({
+    required super.title,
+    required this.questions,
+    super.explanation,
+  }) : super(type: ActivityType.fillBlank);
 }
 
 // Representa una pregunta de espacios en blanco con opciones de respuesta
@@ -100,10 +124,14 @@ class FillBlankQuestion {
   final String sentence; // uses ___ for blank
   final List<String> options;
   final int answerIndex;
+
+  /// Por qué la palabra correcta es la correcta. Se muestra al responder.
+  final String? explanation;
   const FillBlankQuestion({
     required this.sentence,
     required this.options,
     required this.answerIndex,
+    this.explanation,
   });
 }
 
@@ -115,5 +143,6 @@ class SortingActivity extends LessonActivity {
     required super.title,
     required this.instruction,
     required this.correctOrder,
+    super.explanation,
   }) : super(type: ActivityType.sorting);
 }

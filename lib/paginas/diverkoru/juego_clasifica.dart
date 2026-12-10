@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:math';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../juegos/datos_juegos.dart';
 import '../../tema/tema_korulab.dart';
 import '../../widgets/boton_inicio.dart';
 import 'fin_de_juego.dart';
+import '../../servicios/servicio_sonidos.dart';
 
 /// Clasifica la basura: arrastra (o toca la caneca) cada residuo a su
 /// caneca antes de que se acabe el tiempo.
@@ -80,6 +81,7 @@ class _JuegoClasificaState extends State<JuegoClasifica> {
   void _soltar(Caneca caneca) {
     if (_terminado) return;
     final acierto = caneca == _actual.caneca;
+    sonar(acierto ? SonidoKoru.correcto : SonidoKoru.incorrecto);
     setState(() {
       if (acierto) {
         _aciertos++;
@@ -329,7 +331,7 @@ class _CanecaDestino extends StatelessWidget {
       onAcceptWithDetails: (_) => onSoltar(caneca),
       builder: (context, candidatos, _) {
         final encima = candidatos.isNotEmpty;
-        return GestureDetector(
+        final boton = GestureDetector(
           onTap: () => onSoltar(caneca),
           child: AnimatedScale(
             scale: encima ? 1.08 : 1,
@@ -370,6 +372,13 @@ class _CanecaDestino extends StatelessWidget {
               ),
             ),
           ),
+        );
+        return Semantics(
+          button: true,
+          label: 'Caneca ${caneca.nombre}: ${caneca.contenido}',
+          onTap: () => onSoltar(caneca),
+          excludeSemantics: true,
+          child: boton,
         );
       },
     );

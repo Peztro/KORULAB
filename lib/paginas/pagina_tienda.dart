@@ -1,13 +1,14 @@
 import 'dart:async';
 import 'dart:math';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../servicios/estadisticas_progreso.dart';
 import '../servicios/frases_tendero.dart';
 import '../tema/tema_korulab.dart';
 import '../widgets/ui_koru.dart';
 import '../widgets/boton_inicio.dart';
 import '../widgets/koru_mascota.dart';
+import '../servicios/servicio_sonidos.dart';
 
 class RewardShopPage extends StatefulWidget {
   static const int hintPrice = 25;
@@ -77,7 +78,10 @@ class _RewardShopPageState extends State<RewardShopPage> {
     _proxima = Timer(Duration(seconds: 14 + _azar.nextInt(8)), _decir);
   }
 
-  void _showPurchaseResult(bool purchased, String itemName) {
+  Future<void> _showPurchaseResult(Future<bool> compra, String itemName) async {
+    final purchased = await compra;
+    if (!mounted) return;
+    sonar(purchased ? SonidoKoru.estrellas : SonidoKoru.incorrecto);
     _decir(
       purchased
           ? '¡Gracias por tu compra! Que te sirva mucho 😊'
@@ -230,11 +234,17 @@ class _RewardShopPageState extends State<RewardShopPage> {
                 ),
               ),
               // Koru atiende la tienda. Tócalo y te comenta algo.
-              GestureDetector(
+              Semantics(
+                button: true,
+                label: 'Koru, el tendero. Toca para que te diga algo',
                 onTap: _decir,
-                child: const KoruMascota(
-                  emocion: EmocionKoru.tendero,
-                  tamano: 92,
+                excludeSemantics: true,
+                child: GestureDetector(
+                  onTap: _decir,
+                  child: const KoruMascota(
+                    emocion: EmocionKoru.tendero,
+                    tamano: 92,
+                  ),
                 ),
               ),
             ],

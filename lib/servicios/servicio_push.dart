@@ -4,6 +4,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../servicio_notificaciones.dart';
@@ -24,11 +25,13 @@ Future<void> manejarPushEnSegundoPlano(RemoteMessage m) async {
 
 /// Notificaciones push con Firebase Cloud Messaging (FCM).
 ///
-/// Cada teléfono tiene un "token" (su dirección de notificaciones). Al
-/// iniciar sesión se guarda en Supabase con [registrar]; cuando llega un
+/// Cada teléfono tiene un ID de instalación de Firebase (FID), que es su
+/// dirección de notificaciones. Al iniciar sesión se pide con [registrar] y,
+/// cuando Firebase lo entrega por `onRegistered`, se guarda en Supabase
+/// (tabla `push_tokens`, plataforma `android_fid`); cuando llega un
 /// mensaje privado o un aviso, la Edge Function `enviar-push` manda la
 /// notificación a esos tokens y Android la muestra aunque Korulab esté
-/// cerrada. Al cerrar sesión, [olvidar] borra el token para que ese
+/// cerrada. Al cerrar sesión, [olvidar] borra el FID para que ese
 /// teléfono deje de recibir lo de la cuenta.
 ///
 /// Con la app abierta, Firebase no muestra nada por su cuenta. Los chats y
@@ -37,7 +40,15 @@ Future<void> manejarPushEnSegundoPlano(RemoteMessage m) async {
 /// [_enPrimerPlano].
 abstract final class ServicioPush {
   static bool _listo = false;
-  static StreamSubscription<String>? _renovacion;
+  static StreamSubscription<String>? _registrado;
+  static StreamSubscription<String>? _desregistrado;
+
+  /// Marca con la que se guardan los FID (los tokens antiguos usan
+  /// 'android'). La Edge Function la usa para saber cómo enviar.
+  static const _plataforma = 'android_fid';
+
+  /// Último FID de este teléfono, para poder borrarlo al cerrar sesión.
+  static const _claveFid = 'korulab_push_fid';
   static StreamSubscription<RemoteMessage>? _primerPlano;
   static final _locales = FlutterLocalNotificationsPlugin();
   static int _siguienteId = 50000;
@@ -100,7 +111,9 @@ abstract final class ServicioPush {
     }
   }
 
-  /// Guarda el token de este teléfono para la cuenta con sesión iniciada.
+  /// Pide el FID de este teléfono y lo guarda para la cuenta con sesión
+  /// iniciada. Firebase lo entrega por `onRegistered` (también cuando
+  /// cambia), así que se escucha antes de llamar a `register()`.
   static Future<void> registrar() async {
     if (!_soportado) return;
     await iniciar();
@@ -108,41 +121,70 @@ abstract final class ServicioPush {
     try {
       final mensajeria = FirebaseMessaging.instance;
       await mensajeria.requestPermission();
-      final token = await mensajeria.getToken();
-      if (token != null) await _guardar(token);
-      await _renovacion?.cancel();
-      _renovacion = mensajeria.onTokenRefresh.listen(
-        (nuevo) => unawaited(_guardar(nuevo)),
+      _registrado ??= mensajeria.onRegistered.listen(
+        (fid) => unawaited(_alRegistrar(fid)),
       );
+      _desregistrado ??= mensajeria.onUnregistered.listen(
+        (fid) => unawaited(_borrar(fid)),
+      );
+      // Si ya se conocía, se vuelve a asociar a la cuenta actual sin
+      // esperar a Firebase (por si se cambió de cuenta).
+      final conocido = await _fidGuardado();
+      if (conocido != null) await _guardar(conocido);
+      await mensajeria.register();
     } catch (e) {
       debugPrint('No se pudo registrar el teléfono para notificaciones: $e');
     }
   }
 
-  static Future<void> _guardar(String token) async {
+  static Future<void> _alRegistrar(String fid) async {
+    try {
+      final anterior = await _fidGuardado();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_claveFid, fid);
+      if (anterior != null && anterior != fid) await _borrar(anterior);
+      await _guardar(fid);
+    } catch (e) {
+      debugPrint('No se pudo guardar el FID de notificaciones: $e');
+    }
+  }
+
+  static Future<String?> _fidGuardado() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getString(_claveFid);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> _guardar(String fid) async {
     if (Supabase.instance.client.auth.currentUser == null) return;
     await Supabase.instance.client.rpc(
       'registrar_token_push',
-      params: {'p_token': token, 'p_plataforma': 'android'},
+      params: {'p_token': fid, 'p_plataforma': _plataforma},
+    );
+  }
+
+  static Future<void> _borrar(String fid) async {
+    if (Supabase.instance.client.auth.currentUser == null) return;
+    await Supabase.instance.client.rpc(
+      'borrar_token_push',
+      params: {'p_token': fid},
     );
   }
 
   /// Al cerrar sesión: este teléfono deja de recibir notificaciones de la
-  /// cuenta. Debe llamarse antes de cerrar la sesión en Supabase.
+  /// cuenta. Debe llamarse antes de cerrar la sesión en Supabase. No
+  /// desregistra el teléfono en Firebase: al entrar con otra cuenta se
+  /// reutiliza el mismo FID.
   static Future<void> olvidar() async {
     if (!_soportado || !_listo) return;
     try {
-      await _renovacion?.cancel();
-      _renovacion = null;
-      final token = await FirebaseMessaging.instance.getToken();
-      if (token != null) {
-        await Supabase.instance.client.rpc(
-          'borrar_token_push',
-          params: {'p_token': token},
-        );
-      }
+      final fid = await _fidGuardado();
+      if (fid != null) await _borrar(fid);
     } catch (e) {
-      debugPrint('No se pudo olvidar el token de notificaciones: $e');
+      debugPrint('No se pudo olvidar el FID de notificaciones: $e');
     }
   }
 }

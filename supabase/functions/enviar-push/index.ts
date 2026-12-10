@@ -1,13 +1,20 @@
 // Edge Function: envía notificaciones push (Firebase Cloud Messaging).
 //
 // La llama la base de datos (disparadores "pedir_push", ver
-// supabase/migrations/20261201_notificaciones_push.sql y
-// 20261202_push_amistades_korublog.sql) cuando:
+// supabase/migrations/20261201000000_notificaciones_push.sql y
+// 20261202000000_push_amistades_korublog.sql) cuando:
 //   * llega un mensaje privado (direct_messages): avisa al destinatario;
 //   * se publica un aviso (messages): a su destinatario, o a todos si es "*";
 //   * llega una solicitud de amistad (friendships): a quien la recibe;
 //   * aceptan una solicitud (friendships_aceptada): a quien la envió;
-//   * responden en Korublog (discussion_replies): al autor de la publicación.
+//   * responden en Korublog (discussion_replies): al autor de la publicación;
+//   * un amigo te reta en DiverKoru (retos_amigos): al retado;
+//   * se decide un reto (retos_amigos_resuelto): a quien lo envió;
+//   * un profe publica una tarea (tareas): a todos los estudiantes
+//     (ver 20261206000000_misiones_retos_tareas.sql).
+//
+// Solo atiende llamadas con la cabecera "x-push-secreto" correcta (secreto
+// PUSH_SECRETO; ver 20261210000000_push_con_secreto.sql).
 //
 // Solo recibe { tabla, id }. Vuelve a leer la fila con permisos de servidor
 // y anota lo enviado en push_enviados, así que llamarla a mano no sirve para
@@ -48,8 +55,29 @@ const admin = createClient(
 // Solo se notifican filas recientes (evita reenviar mensajes viejos).
 const MAX_ANTIGUEDAD_MS = 10 * 60 * 1000;
 
+/**
+ * Clave compartida con la base de datos (20261210000000_push_con_secreto.sql).
+ * Solo el disparador trg_pedir_push la conoce: sin ella no se envía nada.
+ */
+const PUSH_SECRETO = Deno.env.get('PUSH_SECRETO') ?? '';
+
+/** Compara en tiempo constante para no dar pistas de la clave. */
+function mismaClave(recibida: string, esperada: string): boolean {
+  const a = new TextEncoder().encode(recibida);
+  const b = new TextEncoder().encode(esperada);
+  let diferencia = a.length ^ b.length;
+  for (let i = 0; i < b.length; i++) diferencia |= (a[i] ?? 0) ^ b[i];
+  return diferencia === 0;
+}
+
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'Método no permitido' }, 405);
+  if (!PUSH_SECRETO) {
+    return json({ error: 'Falta el secreto PUSH_SECRETO' }, 500);
+  }
+  if (!mismaClave(req.headers.get('x-push-secreto') ?? '', PUSH_SECRETO)) {
+    return json({ error: 'No autorizado' }, 401);
+  }
 
   let tabla: unknown, id: unknown;
   try {
@@ -63,6 +91,9 @@ Deno.serve(async (req) => {
     friendships: avisoDeSolicitud,
     friendships_aceptada: avisoDeAmistadAceptada,
     discussion_replies: avisoDeRespuesta,
+    retos_amigos: avisoDeReto,
+    retos_amigos_resuelto: avisoDeRetoResuelto,
+    tareas: avisoDeTarea,
   };
   if (
     typeof tabla !== 'string' ||
@@ -85,11 +116,11 @@ Deno.serve(async (req) => {
 
   const { data: filas, error } = await admin
     .from('push_tokens')
-    .select('token')
+    .select('token, user_id, plataforma')
     .in('user_id', aviso.destinatarios);
   if (error) return json({ error: error.message }, 500);
-  const tokens = (filas ?? []).map((f) => f.token as string);
-  if (tokens.length === 0) return json({ ok: true, omitido: 'sin teléfonos' });
+  const destinos = elegirDestinos(filas ?? []);
+  if (destinos.length === 0) return json({ ok: true, omitido: 'sin teléfonos' });
 
   const cuenta = leerCuentaServicio();
   if (!cuenta) {
@@ -100,14 +131,14 @@ Deno.serve(async (req) => {
   let enviados = 0;
   const invalidos: string[] = [];
   // De a 50 a la vez para no saturar.
-  for (let i = 0; i < tokens.length; i += 50) {
-    const lote = tokens.slice(i, i + 50);
+  for (let i = 0; i < destinos.length; i += 50) {
+    const lote = destinos.slice(i, i + 50);
     const resultados = await Promise.all(
-      lote.map((token) => enviarAFcm(cuenta.project_id, acceso, token, aviso)),
+      lote.map((d) => enviarAFcm(cuenta.project_id, acceso, d, aviso)),
     );
     resultados.forEach((r, j) => {
       if (r === 'ok') enviados++;
-      if (r === 'invalido') invalidos.push(lote[j]);
+      if (r === 'invalido') invalidos.push(lote[j].valor);
     });
   }
   // Teléfonos que ya no existen (app desinstalada): se olvidan.
@@ -283,6 +314,76 @@ async function avisoDeRespuesta(id: number): Promise<Aviso | null> {
   };
 }
 
+const NOMBRES_JUEGO: Record<string, string> = {
+  clasifica: 'Clasifica',
+  trivia: 'Trivia relámpago',
+  gotas: 'Salva las gotas',
+  sopa_facil: 'Sopa de letras (fácil)',
+  sopa_medio: 'Sopa de letras (media)',
+  sopa_dificil: 'Sopa de letras (difícil)',
+};
+
+async function avisoDeReto(id: number): Promise<Aviso | null> {
+  const { data: r } = await admin
+    .from('retos_amigos')
+    .select('retador_id, retado_id, juego, creado')
+    .eq('id', id)
+    .maybeSingle();
+  if (!r || !reciente(r.creado)) return null;
+  const quien = await nombreDe(r.retador_id as string);
+  const juego = NOMBRES_JUEGO[r.juego as string] ?? 'DiverKoru';
+  return {
+    titulo: '¡Te retaron en DiverKoru! 🏆',
+    cuerpo: `${quien} te reta a superar su marca en ${juego}.`,
+    destinatarios: [r.retado_id as string],
+    datos: { tipo: 'reto' },
+  };
+}
+
+async function avisoDeRetoResuelto(id: number): Promise<Aviso | null> {
+  const { data: r } = await admin
+    .from('retos_amigos')
+    .select('retador_id, retado_id, juego, estado, resuelto_en')
+    .eq('id', id)
+    .maybeSingle();
+  if (!r || !reciente(r.resuelto_en)) return null;
+  if (r.estado !== 'ganado' && r.estado !== 'perdido') return null;
+  const quien = await nombreDe(r.retado_id as string);
+  const juego = NOMBRES_JUEGO[r.juego as string] ?? 'DiverKoru';
+  return {
+    titulo: r.estado === 'perdido' ? '¡Ganaste tu reto! 🎉' : 'Superaron tu marca 😮',
+    cuerpo:
+      r.estado === 'perdido'
+        ? `${quien} no pudo superar tu marca en ${juego}.`
+        : `${quien} superó tu marca en ${juego}. ¿La revancha?`,
+    destinatarios: [r.retador_id as string],
+    datos: { tipo: 'reto' },
+  };
+}
+
+async function avisoDeTarea(id: number): Promise<Aviso | null> {
+  const { data: t } = await admin
+    .from('tareas')
+    .select('profesor_username, titulo, fecha_limite, creado')
+    .eq('id', id)
+    .maybeSingle();
+  if (!t || !reciente(t.creado)) return null;
+  const { data: estudiantes } = await admin
+    .from('profiles')
+    .select('id')
+    .eq('role', 'student');
+  const limite = new Date(`${t.fecha_limite}T12:00:00`).toLocaleDateString(
+    'es-CO',
+    { weekday: 'long', day: 'numeric', month: 'long' },
+  );
+  return {
+    titulo: 'Nueva tarea en Korulab 📚',
+    cuerpo: recortar(`${t.titulo}. Entrega: ${limite}.`),
+    destinatarios: (estudiantes ?? []).map((e) => e.id as string),
+    datos: { tipo: 'tarea' },
+  };
+}
+
 function recortar(texto: string, max = 180): string {
   return texto.length <= max ? texto : `${texto.slice(0, max - 1)}…`;
 }
@@ -352,12 +453,36 @@ async function tokenDeGoogle(c: CuentaServicio): Promise<string> {
   return access_token;
 }
 
+/** Dirección de un teléfono: un FID (app nueva) o un token antiguo. */
+type Destino = { valor: string; esFid: boolean };
+
+/**
+ * Desde la versión con FID, la app guarda el ID de instalación de Firebase
+ * (plataforma 'android_fid'); los teléfonos con la app anterior siguen con
+ * su token ('android'). Si un usuario ya tiene algún FID, se ignoran sus
+ * tokens antiguos para que el mismo teléfono no reciba el aviso dos veces.
+ */
+function elegirDestinos(
+  filas: { token: string; user_id: string; plataforma: string }[],
+): Destino[] {
+  const conFid = new Set(
+    filas.filter((f) => f.plataforma === 'android_fid').map((f) => f.user_id),
+  );
+  return filas
+    .filter((f) => f.plataforma === 'android_fid' || !conFid.has(f.user_id))
+    .map((f) => ({ valor: f.token, esFid: f.plataforma === 'android_fid' }));
+}
+
 async function enviarAFcm(
   proyecto: string,
   acceso: string,
-  token: string,
+  destino: Destino,
   aviso: Aviso,
 ): Promise<'ok' | 'invalido' | 'error'> {
+  // FCM HTTP v1: los FID van en "fid"; los tokens antiguos, en "token".
+  const direccion = destino.esFid
+    ? { fid: destino.valor }
+    : { token: destino.valor };
   const resp = await fetch(
     `https://fcm.googleapis.com/v1/projects/${proyecto}/messages:send`,
     {
@@ -369,14 +494,14 @@ async function enviarAFcm(
       body: JSON.stringify({
         message: aviso.soloDatos
           ? {
-              token,
+              ...direccion,
               data: aviso.datos,
               // Alta prioridad: despierta la app para que arme la
               // notificación aunque esté cerrada.
               android: { priority: 'HIGH' },
             }
           : {
-              token,
+              ...direccion,
               notification: { title: aviso.titulo, body: aviso.cuerpo },
               data: aviso.datos,
               android: {

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../juegos/datos_juegos.dart';
 import '../../juegos/records_diverkoru.dart';
@@ -43,7 +43,11 @@ class _RankingJuegoState extends State<RankingJuego> {
     final mejor = esMejorRecord(juego, widget.valorPartida, local)
         ? widget.valorPartida
         : local;
-    await ServicioRanking.registrar(juego, mejor);
+    try {
+      await ServicioRanking.registrar(juego, mejor);
+    } catch (_) {
+      // Marca rechazada o sin conexión: se muestra el ranking igual.
+    }
     return ServicioRanking.ranking(juego, limite: widget.compacto ? 5 : 20);
   }
 
@@ -71,7 +75,9 @@ class _RankingJuegoState extends State<RankingJuego> {
                   style: theme.textTheme.bodyMedium,
                 ),
                 TextButton.icon(
-                  onPressed: () => setState(() => _carga = _cargar()),
+                  onPressed: () => setState(() {
+                    _carga = _cargar();
+                  }),
                   icon: const Icon(Icons.refresh_rounded),
                   label: const Text('Reintentar'),
                 ),

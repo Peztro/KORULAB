@@ -29,8 +29,9 @@ class ImagenPerfil {
   /// Interpreta lo que llega de la base de datos o de SharedPreferences.
   static ImagenPerfil? desde(Object? valor) {
     if (valor is ImagenPerfil) return valor;
-    if (valor is Uint8List)
+    if (valor is Uint8List) {
       return valor.isEmpty ? null : ImagenPerfil.bytes(valor);
+    }
     if (valor is! String || valor.isEmpty) return null;
     if (valor.startsWith('http://') || valor.startsWith('https://')) {
       return ImagenPerfil.url(valor);

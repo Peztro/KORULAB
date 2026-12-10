@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../tema/tema_korulab.dart';
 import '../widgets/actividad_ui.dart';
 import '../servicio_comentarios.dart';
@@ -7,6 +7,7 @@ import '../modelos/modelos_curso.dart';
 import '../paginas/pagina_curso.dart';
 import '../servicios/estadisticas_progreso.dart';
 import '../widgets/boton_inicio.dart';
+import '../servicios/servicio_sonidos.dart';
 
 // ─────────────────────────────────────────────
 //  2. MATCHING PAGE
@@ -53,6 +54,7 @@ class _MatchingPageState extends State<MatchingPage> {
 
   void _onTermTap(String term) {
     if (matched.containsKey(term)) return;
+    sonar(SonidoKoru.toque);
     setState(() => selectedTerm = term);
   }
 
@@ -62,6 +64,7 @@ class _MatchingPageState extends State<MatchingPage> {
         .firstWhere((p) => p.term == selectedTerm)
         .definition;
     if (def == correctDef) {
+      sonar(SonidoKoru.pareja);
       setState(() {
         _feedback = FeedbackRespuesta.correcta('${selectedTerm!} → $def');
         matched[selectedTerm!] = def;
@@ -121,6 +124,7 @@ class _MatchingPageState extends State<MatchingPage> {
                   incorrectAttempts: incorrectAttempts,
                   onRetry: () => setState(_reset),
                   activityName: widget.activity.title,
+                  explicacion: widget.activity.explanation,
                 )
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -239,6 +243,24 @@ class _MatchTile extends StatelessWidget {
       _MatchState.wrong => (scheme.error.withValues(alpha: 0.14), scheme.error),
       _MatchState.idle => (scheme.surfaceContainer, scheme.outlineVariant),
     };
+    return Semantics(
+      button: state != _MatchState.matched,
+      selected: state == _MatchState.selected,
+      label: switch (state) {
+        _MatchState.matched => '$text, ya relacionado',
+        _MatchState.wrong => '$text, no corresponde',
+        _ => text,
+      },
+      onTap: state == _MatchState.matched ? null : onTap,
+      excludeSemantics: true,
+      child: _tarjeta(context, fondo, borde),
+    );
+  }
+
+  Widget _tarjeta(BuildContext context, Color fondo, Color borde) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final koru = context.koru;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: AnimatedContainer(

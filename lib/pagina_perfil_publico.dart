@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'modelos/imagen_perfil.dart';
 import 'modelos/perfil.dart';
@@ -406,12 +406,20 @@ class _FotoGrande extends StatelessWidget {
   Widget build(BuildContext context) {
     final koru = context.koru;
     final theme = Theme.of(context);
-    final avatar = Hero(
-      tag: 'foto-perfil-$username',
-      child: KoruAvatar(
-        image: foto?.provider,
-        name: nombre.replaceFirst('@', ''),
-        radius: 52,
+    final avatar = Semantics(
+      image: true,
+      button: foto != null,
+      label: foto == null
+          ? 'Foto de perfil de $nombre'
+          : 'Foto de perfil de $nombre. Toca para verla grande',
+      excludeSemantics: true,
+      child: Hero(
+        tag: 'foto-perfil-$username',
+        child: KoruAvatar(
+          image: foto?.provider,
+          name: nombre.replaceFirst('@', ''),
+          radius: 52,
+        ),
       ),
     );
     return GestureDetector(

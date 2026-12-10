@@ -1,11 +1,13 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../widgets/actividad_ui.dart';
 import '../servicio_comentarios.dart';
 import '../modelos/modelos_curso.dart';
 import '../paginas/pagina_curso.dart';
 import '../servicios/estadisticas_progreso.dart';
 import '../widgets/boton_inicio.dart';
+import '../servicios/servicio_sonidos.dart';
+import '../servicios/servicio_tareas.dart';
 
 // ─────────────────────────────────────────────
 //  1. QUIZ PAGE
@@ -55,6 +57,7 @@ class _QuizPageState extends State<QuizPage> {
         prompt: question.prompt,
         options: optionIndexes.map((index) => question.options[index]).toList(),
         answerIndex: answerPosition,
+        explanation: question.explanation,
       );
     }).toList()..shuffle();
   }
@@ -86,10 +89,16 @@ class _QuizPageState extends State<QuizPage> {
   void selectOption(int index) {
     if (selectedOption != null) return;
     final question = shuffledQuestions[questionIndex];
+    ServicioTareas.registrarRespuesta(
+      widget.activity,
+      question.prompt,
+      question.answerIndex == index,
+    );
     setState(() {
       selectedOption = index;
       if (question.answerIndex == index) {
         score++;
+        sonar(SonidoKoru.correcto);
       } else {
         incorrectAttempts++;
         unawaited(vibrateOnWrongAnswer());
@@ -153,6 +162,7 @@ class _QuizPageState extends State<QuizPage> {
                   incorrectAttempts: incorrectAttempts,
                   onRetry: _reset,
                   activityName: widget.activity.title,
+                  explicacion: widget.activity.explanation,
                 )
               : _buildQuestion(),
         ),
@@ -219,9 +229,10 @@ class _QuizPageState extends State<QuizPage> {
           feedback: selectedOption == null
               ? null
               : selectedOption == question.answerIndex
-              ? const FeedbackRespuesta.correcta()
+              ? FeedbackRespuesta.correcta(null, question.explanation)
               : FeedbackRespuesta.incorrecta(
                   'Respuesta correcta: ${question.options[question.answerIndex]}',
+                  question.explanation,
                 ),
           label: questionIndex + 1 == shuffledQuestions.length
               ? 'Finalizar'

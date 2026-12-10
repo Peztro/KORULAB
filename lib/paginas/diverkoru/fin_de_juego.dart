@@ -1,4 +1,6 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
 
 import '../../juegos/datos_juegos.dart';
 import '../../juegos/records_diverkoru.dart';
@@ -6,7 +8,12 @@ import '../../tema/tema_korulab.dart';
 import '../../widgets/boton_inicio.dart';
 import '../../widgets/celebracion.dart';
 import '../../widgets/koru_mascota.dart';
+import '../../servicios/estadisticas_progreso.dart';
+import '../../servicios/servicio_ranking.dart';
 import 'ranking_juego.dart';
+import '../../servicios/servicio_sonidos.dart';
+import '../../servicios/servicio_retos.dart';
+import 'retos_amigos.dart';
 
 /// Pantalla final común de los juegos de DiverKoru: la marca de la partida,
 /// el récord, el ranking de Korulab y botones para repetir o salir. Guarda
@@ -44,16 +51,54 @@ class _FinDeJuegoState extends State<FinDeJuego> {
     _guardar();
   }
 
+  /// Lo que respondió el servidor (estrellas ganadas); null mientras carga
+  /// o si no hubo conexión.
+  ResultadoPartida? _partida;
+  bool _partidaLista = false;
+
   Future<void> _guardar() async {
     final valor = widget.valor;
     final nuevo =
         valor != null && await RecordsDiverKoru.registrar(widget.juego, valor);
     final record = await RecordsDiverKoru.leer(widget.juego);
     if (!mounted) return;
+    sonar(nuevo ? SonidoKoru.record : SonidoKoru.fin);
     setState(() {
       _esRecord = nuevo;
       _record = record;
     });
+    final partida = valor == null
+        ? null
+        : await ServicioRanking.registrarPartida(widget.juego, valor);
+    if (partida != null) {
+      progressStats.aplicarEconomia(partida.economia);
+      if (partida.ganadas > 0) sonar(SonidoKoru.estrellas);
+    }
+    if (!mounted) return;
+    setState(() {
+      _partida = partida;
+      _partidaLista = true;
+    });
+    if (partida != null) unawaited(_resolverRetos());
+  }
+
+  /// Si esta partida respondía a un reto de un amigo, lo decide y avisa.
+  Future<void> _resolverRetos() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final decididos = await ServicioRetos.resolver();
+    for (final d in decididos.where((d) => d.juego == widget.juego)) {
+      if (d.supere) sonar(SonidoKoru.logro);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            d.supere
+                ? '🏆 ¡Superaste la marca de tu amigo!'
+                      '${d.premio > 0 ? ' +${d.premio} ⭐' : ''}'
+                : 'No superaste la marca del reto esta vez. ¡Ánimo!',
+          ),
+        ),
+      );
+    }
   }
 
   @override
@@ -140,6 +185,10 @@ class _FinDeJuegoState extends State<FinDeJuego> {
                       ),
                     ),
                   ],
+                  if (_partida != null) ...[
+                    const SizedBox(height: 10),
+                    _EstrellasGanadas(partida: _partida!),
+                  ],
                   const SizedBox(height: 10),
                   AnimatedOpacity(
                     opacity: _esRecord == null ? 0 : 1,
@@ -164,6 +213,15 @@ class _FinDeJuegoState extends State<FinDeJuego> {
                     icon: const Icon(Icons.replay_rounded),
                     label: const Text('Jugar otra vez'),
                   ),
+                  if (_partida != null && hizoAlgo) ...[
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () =>
+                          elegirAmigoParaRetar(context, juego, valor),
+                      icon: const Icon(Icons.sports_kabaddi_rounded),
+                      label: const Text('Retar a un amigo'),
+                    ),
+                  ],
                   const SizedBox(height: 4),
                   TextButton(
                     onPressed: () => Navigator.of(context).pop(),
@@ -171,17 +229,70 @@ class _FinDeJuegoState extends State<FinDeJuego> {
                   ),
                   const BotonIrAlInicio(),
                   const SizedBox(height: 16),
-                  RankingJuego(
-                    juego: juego,
-                    valorPartida: valor ?? 0,
-                    compacto: true,
-                  ),
+                  // El ranking espera a que el servidor guarde la partida.
+                  if (_partidaLista)
+                    RankingJuego(
+                      juego: juego,
+                      valorPartida: valor ?? 0,
+                      compacto: true,
+                    )
+                  else
+                    const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: CircularProgressIndicator(),
+                    ),
                 ],
               ),
             ),
           ),
         ),
       ],
+    );
+  }
+}
+
+/// "+12 ⭐" con las ekostrellas ganadas en la partida.
+class _EstrellasGanadas extends StatelessWidget {
+  const _EstrellasGanadas({required this.partida});
+  final ResultadoPartida partida;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final koru = context.koru;
+    final ganadas = partida.ganadas;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0.6, end: 1),
+      duration: const Duration(milliseconds: 500),
+      curve: Curves.elasticOut,
+      builder: (context, escala, child) =>
+          Transform.scale(scale: escala, child: child),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        decoration: BoxDecoration(
+          color: koru.oro.withValues(alpha: 0.18),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.star_rounded, color: koru.oro),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                ganadas > 0
+                    ? '+$ganadas ekostrellas'
+                    : partida.topeAlcanzado
+                    ? 'Ya ganaste las 60 ⭐ de juegos de hoy'
+                    : 'Sin ekostrellas esta vez',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

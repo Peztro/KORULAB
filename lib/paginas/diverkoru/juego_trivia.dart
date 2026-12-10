@@ -1,13 +1,14 @@
 import 'dart:async';
 import 'dart:math';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../juegos/datos_juegos.dart';
 import '../../tema/tema_korulab.dart';
 import '../../widgets/boton_inicio.dart';
 import '../../widgets/koru_mascota.dart';
 import 'fin_de_juego.dart';
+import '../../servicios/servicio_sonidos.dart';
 
 /// Trivia relámpago, casi infinita: empiezas con 60 segundos, cada acierto
 /// suma tiempo y cada fallo acelera el reloj. Juegas hasta que se acaba.
@@ -87,6 +88,7 @@ class _JuegoTriviaState extends State<JuegoTrivia> {
     // El reloj se detiene mientras se muestra si acertaste.
     _tic?.cancel();
     final acierto = opcion == _actual.correcta;
+    sonar(acierto ? SonidoKoru.correcto : SonidoKoru.incorrecto);
     setState(() {
       _elegida = opcion;
       if (acierto) {

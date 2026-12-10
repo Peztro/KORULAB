@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:crop_your_image/crop_your_image.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show StorageException;
 
@@ -374,6 +374,8 @@ class _ProfilePageState extends State<ProfilePage> {
             Padding(
               padding: const EdgeInsets.only(bottom: 56),
               child: GestureDetector(
+                // El botón de la cámara ya anuncia esta acción.
+                excludeFromSemantics: true,
                 onTap: _isSaving ? null : () => _showImageOptions(banner: true),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(KoruRadius.xl),
@@ -421,41 +423,44 @@ class _ProfilePageState extends State<ProfilePage> {
                 onTap: _isSaving
                     ? null
                     : () => _showImageOptions(banner: false),
-                child: Stack(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surface,
-                        shape: BoxShape.circle,
-                      ),
-                      child: KoruAvatar(
-                        image: _profilePhoto?.provider,
-                        name: name.replaceFirst('@', ''),
-                        radius: 44,
-                      ),
-                    ),
-                    Positioned(
-                      right: 2,
-                      bottom: 2,
-                      child: Container(
-                        padding: const EdgeInsets.all(6),
+                child: _conEtiqueta(
+                  'Cambiar foto de perfil',
+                  Stack(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(4),
                         decoration: BoxDecoration(
-                          color: koru.hoja,
+                          color: theme.colorScheme.surface,
                           shape: BoxShape.circle,
-                          border: Border.all(
-                            color: theme.colorScheme.surface,
-                            width: 2,
+                        ),
+                        child: KoruAvatar(
+                          image: _profilePhoto?.provider,
+                          name: name.replaceFirst('@', ''),
+                          radius: 44,
+                        ),
+                      ),
+                      Positioned(
+                        right: 2,
+                        bottom: 2,
+                        child: Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: koru.hoja,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: theme.colorScheme.surface,
+                              width: 2,
+                            ),
+                          ),
+                          child: Icon(
+                            Icons.photo_camera_rounded,
+                            size: 16,
+                            color: theme.colorScheme.onPrimary,
                           ),
                         ),
-                        child: Icon(
-                          Icons.photo_camera_rounded,
-                          size: 16,
-                          color: theme.colorScheme.onPrimary,
-                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -795,3 +800,7 @@ class _PhotoCropPageState extends State<_PhotoCropPage> {
     );
   }
 }
+
+/// Hace que el lector de pantalla anuncie [child] como un botón con [texto].
+Widget _conEtiqueta(String texto, Widget child) =>
+    Semantics(button: true, label: texto, excludeSemantics: true, child: child);

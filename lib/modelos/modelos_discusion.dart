@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../servicio_bd.dart';
 import 'imagen_perfil.dart';
 import '../pagina_perfil_publico.dart';

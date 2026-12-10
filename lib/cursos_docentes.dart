@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'servicio_bd.dart';
 import 'datos/catalogo_cursos.dart';
@@ -38,7 +38,10 @@ String encodeCourseActivities(Course course) => jsonEncode([
 ]);
 
 Map<String, dynamic> _activityToJson(LessonActivity activity) {
-  final common = {'title': activity.title};
+  final common = {
+    'title': activity.title,
+    if (activity.explanation != null) 'explanation': activity.explanation,
+  };
   if (activity is QuizActivity) {
     return {
       ...common,
@@ -49,6 +52,8 @@ Map<String, dynamic> _activityToJson(LessonActivity activity) {
             'prompt': question.prompt,
             'options': question.options,
             'answer': question.answerIndex,
+            if (question.explanation != null)
+              'explanation': question.explanation,
           },
       ],
     };
@@ -83,6 +88,8 @@ Map<String, dynamic> _activityToJson(LessonActivity activity) {
             'sentence': question.sentence,
             'options': question.options,
             'answer': question.answerIndex,
+            if (question.explanation != null)
+              'explanation': question.explanation,
           },
       ],
     };
@@ -100,9 +107,55 @@ Map<String, dynamic> _activityToJson(LessonActivity activity) {
   throw UnsupportedError('Tipo de actividad no compatible: ${activity.type}');
 }
 
+// ─────────────────────────────────────────────
+//  Explicaciones del contenido inicial
+// ─────────────────────────────────────────────
+
+/// Explicaciones de las unidades base, por texto de pregunta y por título de
+/// actividad. Los cursos base ya están guardados en la base de datos sin
+/// explicaciones; así las reciben sin tener que reescribir esas filas.
+final Map<String, String> _explicacionesBase = () {
+  final mapa = <String, String>{};
+  for (final course in courses) {
+    for (final activity in course.activities) {
+      if (activity.explanation != null) {
+        mapa['actividad:${activity.title}'] = activity.explanation!;
+      }
+      if (activity is QuizActivity) {
+        for (final q in activity.questions) {
+          if (q.explanation != null) mapa['texto:${q.prompt}'] = q.explanation!;
+        }
+      } else if (activity is FillBlankActivity) {
+        for (final q in activity.questions) {
+          if (q.explanation != null) {
+            mapa['texto:${q.sentence}'] = q.explanation!;
+          }
+        }
+      }
+    }
+  }
+  return mapa;
+}();
+
+String? _textoNoVacio(dynamic value) {
+  final text = (value as String?)?.trim();
+  return text == null || text.isEmpty ? null : text;
+}
+
+/// Explicación de una pregunta: la guardada o, si no tiene, la del contenido
+/// base con el mismo texto.
+String? explicacionDePregunta(Map<String, dynamic> item, String texto) =>
+    _textoNoVacio(item['explanation']) ?? _explicacionesBase['texto:$texto'];
+
+/// Explicación general de una actividad, con el mismo respaldo.
+String? explicacionDeActividad(Map<String, dynamic> j) =>
+    _textoNoVacio(j['explanation']) ??
+    _explicacionesBase['actividad:${j['title']}'];
+
 LessonActivity? activityFromJson(Map<String, dynamic> j) {
   try {
     final title = (j['title'] as String?) ?? 'Actividad';
+    final explanation = explicacionDeActividad(j);
     List<Map<String, dynamic>> list(String key) => [
       for (final e in (j[key] as List)) Map<String, dynamic>.from(e as Map),
     ];
@@ -110,18 +163,21 @@ LessonActivity? activityFromJson(Map<String, dynamic> j) {
       case 'quiz':
         return QuizActivity(
           title: title,
+          explanation: explanation,
           questions: [
             for (final q in list('questions'))
               Question(
                 prompt: q['prompt'] as String,
                 options: List<String>.from(q['options'] as List),
                 answerIndex: q['answer'] as int,
+                explanation: explicacionDePregunta(q, q['prompt'] as String),
               ),
           ],
         );
       case 'matching':
         return MatchingActivity(
           title: title,
+          explanation: explanation,
           pairs: [
             for (final p in list('pairs'))
               MatchPair(
@@ -133,6 +189,7 @@ LessonActivity? activityFromJson(Map<String, dynamic> j) {
       case 'memory':
         return MemoryActivity(
           title: title,
+          explanation: explanation,
           cards: [
             for (final c in list('cards'))
               MemoryCard(
@@ -144,18 +201,21 @@ LessonActivity? activityFromJson(Map<String, dynamic> j) {
       case 'fillBlank':
         return FillBlankActivity(
           title: title,
+          explanation: explanation,
           questions: [
             for (final q in list('questions'))
               FillBlankQuestion(
                 sentence: q['sentence'] as String,
                 options: List<String>.from(q['options'] as List),
                 answerIndex: q['answer'] as int,
+                explanation: explicacionDePregunta(q, q['sentence'] as String),
               ),
           ],
         );
       case 'sorting':
         return SortingActivity(
           title: title,
+          explanation: explanation,
           instruction: j['instruction'] as String? ?? 'Ordena los pasos.',
           correctOrder: [for (final i in list('items')) i['text'] as String],
         );
@@ -484,6 +544,9 @@ class _ActivityEditorPageState extends State<ActivityEditorPage> {
     text: widget.initial?['title'] as String?,
   );
   late String _instruction = widget.initial?['instruction'] as String? ?? '';
+  late String _explanation = widget.initial == null
+      ? ''
+      : explicacionDeActividad(widget.initial!) ?? '';
   late final List<Map<String, dynamic>> _items = _loadItems();
 
   String get _listKey => switch (widget.type) {
@@ -503,6 +566,12 @@ class _ActivityEditorPageState extends State<ActivityEditorPage> {
 
   Map<String, dynamic> _withKey(Map<String, dynamic> item) {
     item['_k'] = _nextKey++;
+    // Las preguntas de las unidades base muestran su explicación para
+    // poder revisarla o cambiarla.
+    final texto = item['prompt'] ?? item['sentence'];
+    if (texto is String && texto.isNotEmpty) {
+      item['explanation'] = explicacionDePregunta(item, texto) ?? '';
+    }
     if (item['options'] is List) {
       final options = List<String>.from(item['options'] as List);
       while (options.length < 4) {
@@ -578,6 +647,8 @@ class _ActivityEditorPageState extends State<ActivityEditorPage> {
             textKey: value(textKey),
             'options': options,
             'answer': answer,
+            if (value('explanation').isNotEmpty)
+              'explanation': value('explanation'),
           });
         case 'matching':
           if (value('term').isEmpty || value('definition').isEmpty) {
@@ -617,6 +688,7 @@ class _ActivityEditorPageState extends State<ActivityEditorPage> {
     Navigator.pop(context, {
       'type': widget.type,
       'title': _title.text.trim(),
+      if (_explanation.trim().isNotEmpty) 'explanation': _explanation.trim(),
       if (widget.type == 'sorting')
         'instruction': _instruction.trim().isEmpty
             ? 'Ordena los pasos.'
@@ -677,11 +749,32 @@ class _ActivityEditorPageState extends State<ActivityEditorPage> {
     );
   }
 
+  /// Campo de explicación de una pregunta: el estudiante lo ve al responder.
+  Widget _explicacionField(Map<String, dynamic> item) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 4),
+      child: TextFormField(
+        initialValue: item['explanation'] as String? ?? '',
+        minLines: 1,
+        maxLines: 4,
+        maxLength: 300,
+        onChanged: (value) => item['explanation'] = value,
+        decoration: const InputDecoration(
+          labelText: 'Explicación (opcional)',
+          helperText: 'El estudiante la ve al responder: por qué es correcta.',
+          helperMaxLines: 2,
+          prefixIcon: Icon(Icons.lightbulb_outline_rounded),
+        ),
+      ),
+    );
+  }
+
   Widget _itemCard(int index, Map<String, dynamic> item) {
     final fields = switch (widget.type) {
       'quiz' => [
         _field(item, 'prompt', 'Pregunta', maxLines: 2),
         _options(item),
+        _explicacionField(item),
       ],
       'fillBlank' => [
         _field(
@@ -691,6 +784,7 @@ class _ActivityEditorPageState extends State<ActivityEditorPage> {
           maxLines: 2,
         ),
         _options(item),
+        _explicacionField(item),
       ],
       'matching' => [
         _field(item, 'term', 'Término'),
@@ -759,6 +853,22 @@ class _ActivityEditorPageState extends State<ActivityEditorPage> {
               'Escribe los pasos en el orden correcto; se mezclarán al jugar.',
             ),
           ],
+          const SizedBox(height: 8),
+          TextFormField(
+            initialValue: _explanation,
+            minLines: 2,
+            maxLines: 5,
+            maxLength: 400,
+            onChanged: (value) => _explanation = value,
+            decoration: const InputDecoration(
+              labelText: 'Explicación general (opcional)',
+              helperText:
+                  'Se muestra al terminar como "Lo que aprendiste". '
+                  'Úsala para el dato clave o el porqué de la actividad.',
+              helperMaxLines: 3,
+              prefixIcon: Icon(Icons.menu_book_outlined),
+            ),
+          ),
           const SizedBox(height: 12),
           for (final entry in _items.indexed) _itemCard(entry.$1, entry.$2),
           OutlinedButton.icon(

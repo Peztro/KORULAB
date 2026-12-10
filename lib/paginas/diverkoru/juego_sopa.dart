@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:math';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../juegos/sopa_letras.dart';
 import '../../tema/tema_korulab.dart';
 import '../../widgets/boton_inicio.dart';
 import 'fin_de_juego.dart';
+import '../../servicios/servicio_sonidos.dart';
 
 /// Sopa de letras verde: desliza el dedo sobre las letras para marcar las
 /// palabras escondidas (en horizontal, vertical o diagonal).
@@ -99,6 +100,7 @@ class _JuegoSopaState extends State<JuegoSopa> {
     setState(() {
       if (palabra != null && !_encontradas.contains(palabra)) {
         _encontradas.add(palabra);
+        sonar(SonidoKoru.pareja);
       }
       _seleccion = const [];
       _inicio = null;

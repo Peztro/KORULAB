@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Tipo de lluvia de partículas al terminar una lección.
 enum TipoCelebracion {

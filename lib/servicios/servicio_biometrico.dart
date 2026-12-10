@@ -47,8 +47,13 @@ class BiometricAuthService {
   /// El usuario acaba de demostrar su identidad de otra forma (contraseña).
   static void marcarVerificado() => _verificadoEnEstaApertura = true;
 
-  /// Olvida la verificación; se llama al cerrar sesión.
+  /// Olvida la verificación: al cerrar sesión, al cambiar de cuenta o al
+  /// volver a la app tras un rato fuera.
   static void olvidarVerificacion() => _verificadoEnEstaApertura = false;
+
+  /// Hay una petición de huella en pantalla (abrirla pausa la app un
+  /// instante; eso no debe contar como "salir de la app").
+  static bool get verificando => _enCurso != null;
 
   // Autenticar con biometría. Si ya hay una petición en pantalla, se reutiliza
   // en lugar de abrir otra encima.

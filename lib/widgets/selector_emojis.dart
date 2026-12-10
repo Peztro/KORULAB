@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Panel de emojis por categorías que inserta el elegido en [controlador],
 /// en la posición del cursor.

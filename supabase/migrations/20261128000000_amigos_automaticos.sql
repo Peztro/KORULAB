@@ -3,7 +3,7 @@
 -- * Los administradores son amigos de todas las cuentas.
 -- * Los profesores son amigos de todos los estudiantes.
 -- Se crean solas al registrarse alguien o al cambiarle el rol, y no se pueden
--- eliminar. Requiere 20261126_amigos_y_chats.sql.
+-- eliminar. Requiere 20261126000000_amigos_y_chats.sql.
 
 -- ¿Deben ser amigos dos cuentas con estos roles?
 create or replace function public.amistad_automatica(rol_a text, rol_b text)

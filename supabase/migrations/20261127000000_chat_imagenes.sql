@@ -3,7 +3,7 @@
 -- Las fotos van a un bucket PRIVADO: solo las ven las dos personas de la
 -- conversación, con enlaces firmados de duración limitada.
 -- Ruta de cada archivo: chat-images/<id de quien envía>/<nombre>.
--- Requiere 20261126_amigos_y_chats.sql.
+-- Requiere 20261126000000_amigos_y_chats.sql.
 
 -- Columna para la imagen; el texto pasa a ser opcional si hay imagen.
 alter table public.direct_messages

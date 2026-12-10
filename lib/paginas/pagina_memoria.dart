@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../tema/tema_korulab.dart';
 import '../widgets/actividad_ui.dart';
 import '../servicio_comentarios.dart';
@@ -9,6 +9,7 @@ import '../modelos/modelos_curso.dart';
 import '../paginas/pagina_curso.dart';
 import '../servicios/estadisticas_progreso.dart';
 import '../widgets/boton_inicio.dart';
+import '../servicios/servicio_sonidos.dart';
 
 // ─────────────────────────────────────────────
 //  3. MEMORY CARD GAME PAGE
@@ -57,9 +58,11 @@ class _MemoryPageState extends State<MemoryPage> {
   }
 
   void _onCardTap(int index) {
-    if (busy || cardItems[index].isFlipped || cardItems[index].isMatched)
+    if (busy || cardItems[index].isFlipped || cardItems[index].isMatched) {
       return;
+    }
 
+    sonar(SonidoKoru.toque);
     setState(() {
       cardItems[index].isFlipped = true;
       selectedIndices.add(index);
@@ -73,6 +76,7 @@ class _MemoryPageState extends State<MemoryPage> {
       final esError = _contador.registrarIntento(firstIdx, secondIdx);
 
       if (firstCard.label == secondCard.label) {
+        sonar(SonidoKoru.pareja);
         setState(() {
           cardItems[firstIdx].isMatched = true;
           cardItems[secondIdx].isMatched = true;
@@ -138,6 +142,7 @@ class _MemoryPageState extends State<MemoryPage> {
                   incorrectAttempts: incorrectAttempts,
                   onRetry: _reset,
                   activityName: widget.activity.title,
+                  explicacion: widget.activity.explanation,
                 )
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -189,6 +194,20 @@ class _MemoryCardView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final showFace = item.isFlipped || item.isMatched;
+    return Semantics(
+      button: !item.isMatched,
+      label: item.isMatched
+          ? '${item.card.label}, pareja encontrada'
+          : showFace
+          ? 'Carta destapada: ${item.card.label}'
+          : 'Carta boca abajo. Toca para destaparla',
+      onTap: item.isMatched ? null : onTap,
+      excludeSemantics: true,
+      child: _carta(context, showFace),
+    );
+  }
+
+  Widget _carta(BuildContext context, bool showFace) {
     return GestureDetector(
       onTap: onTap,
       child: AnimatedSwitcher(

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../tema/tema_korulab.dart';
 
@@ -120,6 +120,32 @@ class AnswerOption extends StatelessWidget {
     };
 
     final letra = String.fromCharCode(65 + index);
+    final estadoTexto = switch (estado) {
+      EstadoOpcion.correcta => ', correcta',
+      EstadoOpcion.incorrecta => ', incorrecta',
+      EstadoOpcion.seleccionada => ', seleccionada',
+      EstadoOpcion.descartada => ', descartada por la pista',
+      EstadoOpcion.normal => '',
+    };
+    return Semantics(
+      button: true,
+      enabled: onTap != null,
+      label: 'Opción $letra: $text$estadoTexto',
+      onTap: onTap,
+      excludeSemantics: true,
+      child: _construir(context, fondo, borde, acento, icono, letra),
+    );
+  }
+
+  Widget _construir(
+    BuildContext context,
+    Color fondo,
+    Color borde,
+    Color acento,
+    IconData? icono,
+    String letra,
+  ) {
+    final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Opacity(
@@ -242,13 +268,18 @@ class PromptCard extends StatelessWidget {
 /// Resultado de una respuesta para mostrar en el pie de la actividad.
 @immutable
 class FeedbackRespuesta {
-  const FeedbackRespuesta.correcta([this.detalle]) : correcta = true;
-  const FeedbackRespuesta.incorrecta(this.detalle) : correcta = false;
+  const FeedbackRespuesta.correcta([this.detalle, this.explicacion])
+    : correcta = true;
+  const FeedbackRespuesta.incorrecta(this.detalle, [this.explicacion])
+    : correcta = false;
 
   final bool correcta;
 
   /// Texto extra, p. ej. "Respuesta correcta: turbinas".
   final String? detalle;
+
+  /// Por qué esa es la respuesta correcta (la escribe el profe).
+  final String? explicacion;
 }
 
 /// Pie de la actividad: el panel de corrección y el botón principal van
@@ -366,6 +397,10 @@ class AnswerFooter extends StatelessWidget {
                                     ),
                                   ),
                                 ],
+                                if (fb.explicacion != null) ...[
+                                  const SizedBox(height: 8),
+                                  ExplicacionRespuesta(texto: fb.explicacion!),
+                                ],
                               ],
                             ),
                           ),
@@ -376,6 +411,103 @@ class AnswerFooter extends StatelessWidget {
           ),
           ?boton,
         ],
+      ),
+    );
+  }
+}
+
+/// El "¿Por qué?" de una respuesta. Si el texto es largo, se limita a unas
+/// líneas con desplazamiento para no tapar el botón principal.
+class ExplicacionRespuesta extends StatelessWidget {
+  const ExplicacionRespuesta({super.key, required this.texto});
+
+  final String texto;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final koru = context.koru;
+    return Semantics(
+      container: true,
+      label: 'Explicación: $texto',
+      excludeSemantics: true,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 132),
+        child: SingleChildScrollView(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.lightbulb_rounded, size: 18, color: koru.oro),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: '¿Por qué? ',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: theme.colorScheme.onSurface,
+                        ),
+                      ),
+                      TextSpan(text: texto),
+                    ],
+                  ),
+                  style: theme.textTheme.bodyMedium?.copyWith(height: 1.35),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Tarjeta "Lo que aprendiste" con la explicación general de la actividad.
+class TarjetaLoQueAprendiste extends StatelessWidget {
+  const TarjetaLoQueAprendiste({super.key, required this.texto});
+
+  final String texto;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final koru = context.koru;
+    return Semantics(
+      container: true,
+      label: 'Lo que aprendiste: $texto',
+      excludeSemantics: true,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: koru.oro.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(KoruRadius.l),
+          border: Border.all(color: koru.oro.withValues(alpha: 0.45)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.menu_book_rounded, color: koru.oro, size: 20),
+                const SizedBox(width: 8),
+                Text(
+                  'Lo que aprendiste',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              texto,
+              style: theme.textTheme.bodyMedium?.copyWith(height: 1.4),
+            ),
+          ],
+        ),
       ),
     );
   }

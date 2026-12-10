@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../tema/tema_korulab.dart';
 import '../widgets/actividad_ui.dart';
 import '../servicio_comentarios.dart';
@@ -7,6 +7,8 @@ import '../modelos/modelos_curso.dart';
 import '../paginas/pagina_curso.dart';
 import '../servicios/estadisticas_progreso.dart';
 import '../widgets/boton_inicio.dart';
+import '../servicios/servicio_sonidos.dart';
+import '../servicios/servicio_tareas.dart';
 
 // ─────────────────────────────────────────────
 //  4. FILL IN THE BLANK PAGE
@@ -56,6 +58,7 @@ class _FillBlankPageState extends State<FillBlankPage> {
         sentence: question.sentence,
         options: optionIndexes.map((index) => question.options[index]).toList(),
         answerIndex: answerPosition,
+        explanation: question.explanation,
       );
     }).toList()..shuffle();
   }
@@ -76,10 +79,16 @@ class _FillBlankPageState extends State<FillBlankPage> {
   void _selectOption(int index) {
     if (selectedOptionIndex != null) return;
     final question = shuffledQuestions[currentQuestionIndex];
+    ServicioTareas.registrarRespuesta(
+      widget.activity,
+      question.sentence,
+      question.answerIndex == index,
+    );
     setState(() {
       selectedOptionIndex = index;
       if (question.answerIndex == index) {
         score++;
+        sonar(SonidoKoru.correcto);
       } else {
         incorrectAttempts++;
         unawaited(vibrateOnWrongAnswer());
@@ -152,6 +161,7 @@ class _FillBlankPageState extends State<FillBlankPage> {
                   incorrectAttempts: incorrectAttempts,
                   onRetry: _reset,
                   activityName: widget.activity.title,
+                  explicacion: widget.activity.explanation,
                 )
               : _buildBody(),
         ),
@@ -277,9 +287,10 @@ class _FillBlankPageState extends State<FillBlankPage> {
           feedback: !answered
               ? null
               : isRight
-              ? const FeedbackRespuesta.correcta()
+              ? FeedbackRespuesta.correcta(null, q.explanation)
               : FeedbackRespuesta.incorrecta(
                   'Respuesta correcta: ${q.options[q.answerIndex]}',
+                  q.explanation,
                 ),
           label: currentQuestionIndex + 1 == shuffledQuestions.length
               ? 'Finalizar'

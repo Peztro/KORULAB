@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../juegos/datos_juegos.dart';
 import '../juegos/records_diverkoru.dart';
@@ -11,6 +11,8 @@ import 'diverkoru/juego_gotas.dart';
 import 'diverkoru/juego_sopa.dart';
 import 'diverkoru/juego_trivia.dart';
 import 'diverkoru/portada_juego.dart';
+import 'diverkoru/retos_amigos.dart';
+import 'pagina_logros.dart';
 
 /// Los juegos de DiverKoru, con lo que muestra la portada de cada uno.
 final fichasDiverKoru = <FichaJuego>[
@@ -26,6 +28,7 @@ final fichasDiverKoru = <FichaJuego>[
           'Negra: no aprovechables.',
       'Cada error te quita $penalizacionClasifica segundos.',
       'El ranking cuenta los objetos bien separados.',
+      'Ganas 1 ⭐ por cada 2 objetos (hasta 30).',
     ],
     modos: [
       ModoJuego(
@@ -45,6 +48,7 @@ final fichasDiverKoru = <FichaJuego>[
       'Cada fallo hace que el reloj corra más rápido; los aciertos lo '
           'vuelven a calmar.',
       'El ranking cuenta las respuestas correctas.',
+      'Ganas 1 ⭐ por respuesta correcta (hasta 30).',
     ],
     modos: [
       ModoJuego(
@@ -66,6 +70,7 @@ final fichasDiverKoru = <FichaJuego>[
           'también al revés.',
       'El ranking es por tiempo: gana quien la completa más rápido.',
       'Cada dificultad tiene su propio ranking.',
+      'Al completarla ganas 10, 25 o 40 ⭐ según la dificultad.',
     ],
     modos: [
       for (final modo in ModoSopa.values)
@@ -91,6 +96,7 @@ final fichasDiverKoru = <FichaJuego>[
       'Aceite −1 ❤, lluvia ácida −2 ❤ y petróleo −3 ❤.',
       'Cada gota de agua que cae al suelo te quita un corazón.',
       'El ranking cuenta las gotas salvadas.',
+      'Ganas 1 ⭐ por cada 3 gotas (hasta 30).',
     ],
     modos: [
       ModoJuego(
@@ -104,7 +110,9 @@ final fichasDiverKoru = <FichaJuego>[
 
 /// Pestaña DiverKoru: minijuegos para aprender a cuidar el planeta.
 class DiverKoruSection extends StatefulWidget {
-  const DiverKoruSection({super.key});
+  const DiverKoruSection({super.key, required this.username});
+
+  final String username;
 
   @override
   State<DiverKoruSection> createState() => _DiverKoruSectionState();
@@ -131,6 +139,20 @@ class _DiverKoruSectionState extends State<DiverKoruSection> {
       ),
     );
     _cargarRecords();
+  }
+
+  /// Abre directamente el modo de juego de [juego] (para jugar un reto).
+  Future<void> _jugarDirecto(JuegoDiverKoru juego) async {
+    for (final ficha in fichasDiverKoru) {
+      for (final modo in ficha.modos) {
+        if (modo.juego != juego) continue;
+        await Navigator.of(
+          context,
+        ).push(MaterialPageRoute(builder: (_) => modo.crear()));
+        _cargarRecords();
+        return;
+      }
+    }
   }
 
   @override
@@ -162,8 +184,8 @@ class _DiverKoruSectionState extends State<DiverKoruSection> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Juega, compite en el ranking de Korulab y aprende a '
-                      'cuidar el planeta al mismo tiempo.',
+                      'Juega, gana ekostrellas (hasta 60 al día), compite en el '
+                      'ranking y aprende a cuidar el planeta.',
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: koru.textoHero.withValues(alpha: 0.9),
                       ),
@@ -175,7 +197,9 @@ class _DiverKoruSectionState extends State<DiverKoruSection> {
             ],
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 12),
+        TarjetaLogros(username: widget.username),
+        SeccionRetosAmigos(jugar: _jugarDirecto),
         const SectionTitle('Juegos'),
         for (final (i, ficha) in fichasDiverKoru.indexed)
           Padding(

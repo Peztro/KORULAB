@@ -4,8 +4,11 @@ import 'package:korulab/paginas/pagina_tienda.dart';
 import 'package:korulab/servicios/estadisticas_progreso.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-// Supabase no está iniciado en los tests: pullProgress/pushProgress fallan
-// y se ignoran, así que el progreso sale solo de SharedPreferences.
+// Supabase no está iniciado en los tests: el servidor "no responde". Así se
+// prueba lo que hace el teléfono sin conexión: muestra lo guardado y deja
+// en espera las actividades para enviarlas después. Las reglas de
+// estrellas, racha y protectores viven en el servidor
+// (supabase/migrations/20261205_economia_en_servidor.sql).
 
 DateTime _hoy() {
   final now = DateTime.now();
@@ -42,104 +45,102 @@ void main() {
     expect(stats.accuracyRatio, 0);
   });
 
-  group('protectores de racha', () {
-    test('cubren los días perdidos y mantienen la racha', () async {
-      final stats = await _cargar({
-        'korulab_daily_streak_ana': 5,
-        'korulab_streak_protectors_ana': 2,
-        'korulab_last_lesson_ana': _hoy()
-            .subtract(const Duration(days: 3))
-            .toIso8601String(),
-      });
-      // 3 días desde la última lección = 2 días perdidos.
-      expect(stats.streakProtectors, 0);
-      expect(stats.dailyStreak, 7);
-    });
+  Future<List<String>> pendientes() async {
+    await pumpEventQueue();
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getStringList('korulab_pendientes_ana') ?? [];
+  }
 
-    test('si no alcanzan, la racha se pierde', () async {
-      final stats = await _cargar({
-        'korulab_daily_streak_ana': 5,
-        'korulab_streak_protectors_ana': 1,
-        'korulab_last_lesson_ana': _hoy()
-            .subtract(const Duration(days: 3))
-            .toIso8601String(),
-      });
-      expect(stats.streakProtectors, 0);
-      expect(stats.dailyStreak, 0);
+  test('sin conexión se conserva lo guardado (el servidor aplica los '
+      'protectores al volver)', () async {
+    final stats = await _cargar({
+      'korulab_daily_streak_ana': 5,
+      'korulab_streak_protectors_ana': 2,
+      'korulab_last_lesson_ana': _hoy()
+          .subtract(const Duration(days: 3))
+          .toIso8601String(),
     });
+    expect(stats.streakProtectors, 2);
+    expect(stats.dailyStreak, 5);
+  });
 
-    test('no se gastan si la última lección fue ayer', () async {
-      final stats = await _cargar({
-        'korulab_daily_streak_ana': 5,
-        'korulab_streak_protectors_ana': 2,
-        'korulab_last_lesson_ana': _hoy()
-            .subtract(const Duration(days: 1))
-            .toIso8601String(),
-      });
-      expect(stats.streakProtectors, 2);
-      expect(stats.dailyStreak, 5);
+  test('aplica lo que responde el servidor', () async {
+    final stats = await _cargar({});
+    final hoy = _hoy();
+    stats.aplicarEconomia({
+      'ekostrellas': 230,
+      'racha': 4,
+      'ultimo_dia':
+          '${hoy.year}-${hoy.month.toString().padLeft(2, '0')}-'
+          '${hoy.day.toString().padLeft(2, '0')}',
+      'pistas': 2,
+      'protectores': 1,
+      'multiplicadores': 3,
+      'segundos_intentos': 0,
     });
+    expect(stats.ekostrellas, 230);
+    expect(stats.dailyStreak, 4);
+    expect(stats.estudioHoy, isTrue);
+    expect(stats.hintCredits, 2);
+    expect(stats.streakProtectors, 1);
+    expect(stats.starMultipliers, 3);
+    expect(stats.secondChances, 0);
   });
 
   group('reportLessonResult', () {
-    test('suma respuestas, estrellas y marca la actividad', () async {
+    test(
+      'suma respuestas, marca la actividad y la envía al servidor',
+      () async {
+        final stats = await _cargar({});
+        final actividad = courses[0].activities[0];
+
+        stats.reportLessonResult(
+          4,
+          5,
+          activity: actividad,
+          incorrectAttempts: 1,
+        );
+
+        expect(stats.correctAnswers, 4);
+        expect(stats.totalAnswers, 5);
+        expect(stats.completedLessons, 1);
+        expect(stats.isActivityCompleted(actividad), isTrue);
+        // Las estrellas las da el servidor: el teléfono no se las suma solo.
+        expect(stats.ekostrellas, 0);
+        // Sin conexión queda en espera, con el resultado correcto.
+        expect(await pendientes(), ['0:0|4|5']);
+      },
+    );
+
+    test('más de 100 preguntas se escalan para el servidor', () async {
       final stats = await _cargar({});
-      final actividad = courses[0].activities[0];
-
-      stats.reportLessonResult(4, 5, activity: actividad, incorrectAttempts: 1);
-
-      expect(stats.correctAnswers, 4);
-      expect(stats.totalAnswers, 5);
-      expect(stats.completedLessons, 1);
-      expect(stats.ekostrellas, 40); // 4 * 50 ~/ 5
-      expect(stats.dailyStreak, 1);
-      expect(stats.isActivityCompleted(actividad), isTrue);
-    });
-
-    test('el multiplicador duplica las estrellas y se consume', () async {
-      final stats = await _cargar({'korulab_star_multipliers_ana': 1});
-      final actividad = courses[0].activities[0];
-
-      stats.reportLessonResult(5, 5, activity: actividad);
-      expect(stats.ekostrellas, 100);
-      expect(stats.starMultipliers, 0);
-
-      stats.reportLessonResult(5, 5, activity: actividad);
-      expect(stats.ekostrellas, 150);
-    });
-
-    test('continuar la racha de ayer la incrementa', () async {
-      final stats = await _cargar({
-        'korulab_daily_streak_ana': 3,
-        'korulab_last_lesson_ana': _hoy()
-            .subtract(const Duration(days: 1))
-            .toIso8601String(),
-      });
-      stats.reportLessonResult(1, 1, activity: courses[0].activities[0]);
-      expect(stats.dailyStreak, 4);
+      stats.reportLessonResult(150, 200, activity: courses[0].activities[0]);
+      expect(await pendientes(), ['0:0|75|100']);
     });
   });
 
   group('tienda', () {
-    test('comprar descuenta estrellas y suma el objeto', () async {
+    test('sin conexión no se puede comprar', () async {
       final stats = await _cargar({
         'korulab_eko_stars_ana': RewardShopPage.hintPrice + 5,
       });
-      expect(stats.buyHint(), isTrue);
-      expect(stats.ekostrellas, 5);
-      expect(stats.hintCredits, 1);
-      expect(stats.buyHint(), isFalse, reason: 'ya no alcanzan las estrellas');
-
-      expect(stats.useHint(), isTrue);
-      expect(stats.useHint(), isFalse);
+      expect(await stats.buyHint(), isFalse);
+      expect(stats.ekostrellas, RewardShopPage.hintPrice + 5);
     });
 
-    test('no se puede comprar antes de cargar el progreso', () {
+    test('no se puede comprar antes de cargar el progreso', () async {
       final stats = ProgressStats();
-      expect(stats.buyHint(), isFalse);
-      expect(stats.buyStreakProtector(), isFalse);
-      expect(stats.buyStarMultiplier(), isFalse);
-      expect(stats.buySecondChance(), isFalse);
+      expect(await stats.buyHint(), isFalse);
+      expect(await stats.buyStreakProtector(), isFalse);
+      expect(await stats.buyStarMultiplier(), isFalse);
+      expect(await stats.buySecondChance(), isFalse);
+    });
+
+    test('usar una ayuda la descuenta al instante', () async {
+      final stats = await _cargar({'korulab_hint_credits_ana': 1});
+      expect(stats.useHint(), isTrue);
+      expect(stats.hintCredits, 0);
+      expect(stats.useHint(), isFalse);
     });
   });
 
@@ -160,6 +161,6 @@ void main() {
     expect(stats.completeTeacherLesson(7), isTrue);
     expect(stats.completeTeacherLesson(7), isFalse);
     expect(stats.isTeacherLessonCompleted(7), isTrue);
-    expect(stats.ekostrellas, 50);
+    expect(await pendientes(), ['teacher:7|1|1']);
   });
 }

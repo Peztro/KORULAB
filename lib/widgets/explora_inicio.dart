@@ -1,10 +1,11 @@
 import 'dart:math';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../juegos/datos_juegos.dart';
 import '../juegos/records_diverkoru.dart';
 import '../paginas/pagina_curso.dart';
+import '../paginas/pagina_misiones.dart';
 import '../paginas/pagina_retos_ecologicos.dart';
 import '../paginas/pagina_ruta_eko.dart';
 import '../paginas/pagina_tienda.dart';
@@ -13,7 +14,7 @@ import '../tema/tema_korulab.dart';
 import 'koru_mascota.dart';
 
 /// Sección "¿Qué hacemos hoy?" del inicio del estudiante: Ruta Eko como
-/// protagonista y mosaicos de Retos, Tienda y DiverKoru, cada uno con un
+/// protagonista y mosaicos de Misiones, Retos, Tienda y DiverKoru, cada uno con un
 /// dato tuyo que invita a entrar.
 class ExploraInicio extends StatefulWidget {
   const ExploraInicio({
@@ -43,13 +44,15 @@ class _ExploraInicioState extends State<ExploraInicio> {
       children: [
         _Entrada(orden: 0, child: TarjetaRutaEko(username: username)),
         const SizedBox(height: 12),
+        // Se oculta sola si no hay misiones (deja su propio espacio abajo).
+        _Entrada(orden: 1, child: TarjetaMisiones(username: username)),
         IntrinsicHeight(
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Expanded(
                 child: _Entrada(
-                  orden: 1,
+                  orden: 2,
                   child: MosaicoExplora(
                     titulo: 'Retos',
                     dato:
@@ -68,7 +71,7 @@ class _ExploraInicioState extends State<ExploraInicio> {
               const SizedBox(width: 12),
               Expanded(
                 child: _Entrada(
-                  orden: 2,
+                  orden: 3,
                   child: ListenableBuilder(
                     listenable: progressStats,
                     builder: (context, _) => MosaicoExplora(
@@ -90,7 +93,7 @@ class _ExploraInicioState extends State<ExploraInicio> {
         ),
         const SizedBox(height: 12),
         _Entrada(
-          orden: 3,
+          orden: 4,
           child: FutureBuilder<Map<JuegoDiverKoru, int>>(
             future: _records,
             builder: (context, snap) => MosaicoExplora(
@@ -154,7 +157,9 @@ class _TarjetaRutaEkoState extends State<TarjetaRutaEko> {
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => pagina));
     // Al volver, por si avanzaste o cambió el sendero.
     if (mounted) {
-      setState(() => _carga = cargarSenderoResumen(widget.username));
+      setState(() {
+        _carga = cargarSenderoResumen(widget.username);
+      });
     }
   }
 

@@ -1,9 +1,13 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../modelos/perfil.dart';
 import '../servicio_bd.dart';
 
 class AccountSwitcherSheet extends StatefulWidget {
-  const AccountSwitcherSheet({required this.onSwitch, required this.onAdd});
+  const AccountSwitcherSheet({
+    super.key,
+    required this.onSwitch,
+    required this.onAdd,
+  });
 
   final void Function(CuentaGuardada account) onSwitch;
   final VoidCallback onAdd;

@@ -70,14 +70,22 @@ void main() {
         .whereType<MemoryActivity>()
         .first;
 
-    test('sin errores da 50 estrellas', () async {
+    // El servidor paga correctas * 50 / total. Aquí se comprueba que la
+    // memoria le envíe el total con los errores incluidos.
+    Future<List<String>> enviado() async {
+      await pumpEventQueue();
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getStringList('korulab_pendientes_ana') ?? [];
+    }
+
+    test('sin errores envía 6 de 6 (50 estrellas)', () async {
       final stats = await cargar();
       stats.reportLessonResult(6, 6, activity: memoria);
-      expect(stats.ekostrellas, 50);
+      expect((await enviado()).single, endsWith('|6|6'));
     });
 
     test(
-      'con errores da menos estrellas (6 parejas, 2 errores → 37)',
+      'con errores envía 6 de 8 (6 parejas, 2 errores → 37 estrellas)',
       () async {
         final stats = await cargar();
         stats.reportLessonResult(
@@ -86,7 +94,8 @@ void main() {
           activity: memoria,
           incorrectAttempts: 2,
         );
-        expect(stats.ekostrellas, 37);
+        expect((await enviado()).single, endsWith('|6|8'));
+        expect(6 * 50 ~/ 8, 37);
         expect(stats.accuracyPercent, 75);
       },
     );

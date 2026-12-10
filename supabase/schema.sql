@@ -1228,7 +1228,7 @@ grant execute on function public.registrar_record_diverkoru(text, int) to authen
 grant execute on function public.ranking_diverkoru(text, int) to authenticated;
 -- Ranking global de DiverKoru para todos los juegos.
 --
--- Reemplaza a 20261129_diverkoru_ranking.sql (no hace falta haberlo
+-- Reemplaza a 20261129000000_diverkoru_ranking.sql (no hace falta haberlo
 -- ejecutado: este archivo crea lo que falte).
 --
 -- Juegos y qué se guarda en "puntos":
@@ -1452,7 +1452,7 @@ create trigger pedir_push
 -- * Respuesta en Korublog            → al autor de la publicación.
 --
 -- Usa la misma Edge Function "enviar-push" (actualízala con la versión
--- nueva) y la función trg_pedir_push de 20261201_notificaciones_push.sql,
+-- nueva) y la función trg_pedir_push de 20261201000000_notificaciones_push.sql,
 -- que ahora acepta un nombre de evento como argumento.
 
 -- El disparador manda { tabla, id }. "tabla" es el nombre del evento si se
@@ -1561,3 +1561,1403 @@ $$;
 
 revoke all on function public.get_public_profile(text) from public;
 grant execute on function public.get_public_profile(text) to authenticated;
+-- Seguridad en chats y Korublog: bloquear, reportar y moderar.
+--
+-- * Bloquear: quien bloquea deja de recibir mensajes y solicitudes de esa
+--   persona (y ella de él), se borra la amistad y la app oculta lo que
+--   publique. No se puede bloquear a profes ni admins.
+-- * Reportar: un mensaje, una publicación, una respuesta o un usuario. Se
+--   guarda una copia del contenido al reportarlo.
+-- * Moderar: profes y admins ven los reportes, eliminan el contenido o los
+--   descartan.
+
+-- Bloqueos -------------------------------------------------------------------
+
+create table if not exists public.bloqueos (
+  bloqueador_id uuid not null references public.profiles(id) on delete cascade,
+  bloqueado_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (bloqueador_id, bloqueado_id),
+  check (bloqueador_id <> bloqueado_id)
+);
+create index if not exists bloqueos_bloqueado_idx on public.bloqueos (bloqueado_id);
+
+alter table public.bloqueos enable row level security;
+drop policy if exists bloqueos_select on public.bloqueos;
+create policy bloqueos_select on public.bloqueos for select to authenticated
+  using (bloqueador_id = auth.uid());
+
+-- ¿Alguno de los dos bloqueó al otro?
+create or replace function public.hay_bloqueo(a uuid, b uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.bloqueos
+    where (bloqueador_id = a and bloqueado_id = b)
+       or (bloqueador_id = b and bloqueado_id = a)
+  )
+$$;
+
+-- Devuelve 'blocked', 'self', 'not_found' o 'staff' (no se puede bloquear).
+create or replace function public.bloquear_usuario(p_username text)
+returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  yo uuid := auth.uid();
+  otro uuid;
+  su_rol text;
+begin
+  if yo is null then raise exception 'Debes iniciar sesión.'; end if;
+  select id, role into otro, su_rol from public.profiles
+  where username = lower(trim(both '@' from trim(p_username)));
+  if otro is null then return 'not_found'; end if;
+  if otro = yo then return 'self'; end if;
+  if su_rol in ('teacher', 'admin') then return 'staff'; end if;
+
+  insert into public.bloqueos (bloqueador_id, bloqueado_id)
+  values (yo, otro) on conflict do nothing;
+  -- Sin amistad ni solicitudes entre ellos.
+  delete from public.friendships f
+  where least(f.requester_id, f.addressee_id) = least(yo, otro)
+    and greatest(f.requester_id, f.addressee_id) = greatest(yo, otro);
+  return 'blocked';
+end $$;
+
+create or replace function public.desbloquear_usuario(p_username text)
+returns void
+language sql security definer set search_path = public as $$
+  delete from public.bloqueos
+  where bloqueador_id = auth.uid()
+    and bloqueado_id = (
+      select id from public.profiles
+      where username = lower(trim(both '@' from trim(p_username)))
+    );
+$$;
+
+-- Personas que bloqueé (para Ajustes y para ocultar sus publicaciones).
+create or replace function public.mis_bloqueados()
+returns table (id uuid, username text, display_name text, profile_photo text)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.username, p.display_name, p.profile_photo
+  from public.bloqueos b
+  join public.profiles p on p.id = b.bloqueado_id
+  where b.bloqueador_id = auth.uid()
+  order by b.created_at desc
+$$;
+
+-- No se puede escribir si hay un bloqueo de por medio.
+create or replace function public.can_message(p_other uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select auth.uid() is not null
+    and p_other <> auth.uid()
+    and not public.hay_bloqueo(auth.uid(), p_other)
+    and (
+      public.is_staff()
+      or exists (
+        select 1 from public.profiles p
+        where p.id = p_other and p.role in ('teacher', 'admin')
+      )
+      or public.are_friends(auth.uid(), p_other)
+    )
+$$;
+
+-- Solicitudes de amistad: también respetan los bloqueos ('blocked').
+create or replace function public.send_friend_request(p_username text)
+returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  me uuid := auth.uid();
+  other uuid;
+  existing public.friendships;
+begin
+  if me is null then
+    raise exception 'Debes iniciar sesión.';
+  end if;
+  select id into other from public.profiles
+  where username = lower(trim(both '@' from trim(p_username)));
+  if other is null then return 'not_found'; end if;
+  if other = me then return 'self'; end if;
+  if public.hay_bloqueo(me, other) then return 'blocked'; end if;
+
+  select * into existing from public.friendships f
+  where least(f.requester_id, f.addressee_id) = least(me, other)
+    and greatest(f.requester_id, f.addressee_id) = greatest(me, other)
+  for update;
+
+  if existing.id is null then
+    insert into public.friendships (requester_id, addressee_id)
+    values (me, other);
+    return 'sent';
+  elsif existing.status = 'accepted' then
+    return 'friends';
+  elsif existing.requester_id = me then
+    return 'pending';
+  else
+    update public.friendships
+    set status = 'accepted', responded_at = now()
+    where id = existing.id;
+    return 'accepted';
+  end if;
+end $$;
+
+-- Reportes -------------------------------------------------------------------
+
+create table if not exists public.reportes (
+  id bigint generated always as identity primary key,
+  reportante_id uuid not null references public.profiles(id) on delete cascade,
+  reportado_id uuid references public.profiles(id) on delete set null,
+  tipo text not null check (tipo in ('mensaje', 'publicacion', 'respuesta', 'usuario')),
+  objeto_id bigint,
+  contenido text,
+  motivo text not null check (
+    motivo in ('acoso', 'inapropiado', 'spam', 'datos_personales', 'otro')
+  ),
+  detalle text check (detalle is null or length(detalle) <= 500),
+  estado text not null default 'pendiente'
+    check (estado in ('pendiente', 'resuelto', 'descartado')),
+  accion text,
+  revisado_por uuid references public.profiles(id) on delete set null,
+  revisado_en timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists reportes_estado_idx on public.reportes (estado, created_at desc);
+
+alter table public.reportes enable row level security;
+drop policy if exists reportes_select on public.reportes;
+create policy reportes_select on public.reportes for select to authenticated
+  using (reportante_id = auth.uid() or public.is_staff());
+
+-- Reporta algo. p_objeto_id: id del mensaje, publicación o respuesta;
+-- p_usuario: @usuario cuando se reporta a una persona.
+create or replace function public.reportar(
+  p_tipo text,
+  p_objeto_id bigint,
+  p_usuario text,
+  p_motivo text,
+  p_detalle text default null
+)
+returns bigint
+language plpgsql security definer set search_path = public as $$
+declare
+  yo uuid := auth.uid();
+  reportado uuid;
+  copia text;
+  nuevo bigint;
+begin
+  if yo is null then raise exception 'Debes iniciar sesión.'; end if;
+  if (select count(*) from public.reportes
+      where reportante_id = yo and created_at > now() - interval '1 day') >= 20 then
+    raise exception 'Has enviado muchos reportes hoy. Inténtalo mañana.';
+  end if;
+
+  if p_tipo = 'mensaje' then
+    select m.sender_id,
+           coalesce(nullif(trim(m.body), ''), '') ||
+           case when m.image_path is not null then ' [imagen]' else '' end
+      into reportado, copia
+    from public.direct_messages m
+    where m.id = p_objeto_id and m.recipient_id = yo;
+  elsif p_tipo = 'publicacion' then
+    select p.id, d.title || ': ' || d.description into reportado, copia
+    from public.discussion_spaces d
+    join public.profiles p on p.username = d.author_handle
+    where d.id = p_objeto_id;
+  elsif p_tipo = 'respuesta' then
+    select p.id, r.message into reportado, copia
+    from public.discussion_replies r
+    join public.profiles p on p.username = r.author_handle
+    where r.id = p_objeto_id;
+  elsif p_tipo = 'usuario' then
+    select id into reportado from public.profiles
+    where username = lower(trim(both '@' from trim(coalesce(p_usuario, ''))));
+  else
+    raise exception 'Tipo de reporte no válido.';
+  end if;
+
+  if reportado is null then raise exception 'No se encontró lo que quieres reportar.'; end if;
+  if reportado = yo then raise exception 'No puedes reportarte a ti mismo.'; end if;
+
+  -- Si ya lo reportaste y sigue pendiente, no se duplica.
+  select id into nuevo from public.reportes
+  where reportante_id = yo and tipo = p_tipo and estado = 'pendiente'
+    and objeto_id is not distinct from (case when p_tipo = 'usuario' then null else p_objeto_id end)
+    and reportado_id = reportado;
+  if nuevo is not null then return nuevo; end if;
+
+  insert into public.reportes
+    (reportante_id, reportado_id, tipo, objeto_id, contenido, motivo, detalle)
+  values (
+    yo, reportado, p_tipo,
+    case when p_tipo = 'usuario' then null else p_objeto_id end,
+    left(copia, 2000), p_motivo, nullif(trim(coalesce(p_detalle, '')), '')
+  )
+  returning id into nuevo;
+  return nuevo;
+end $$;
+
+-- Lista para moderar (solo profes y admins).
+create or replace function public.reportes_moderacion(p_estado text default 'pendiente')
+returns table (
+  id bigint,
+  tipo text,
+  objeto_id bigint,
+  contenido text,
+  motivo text,
+  detalle text,
+  estado text,
+  accion text,
+  created_at timestamptz,
+  reportante_usuario text,
+  reportante_nombre text,
+  reportado_usuario text,
+  reportado_nombre text,
+  reportado_foto text,
+  veces_reportado bigint
+)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.is_staff() then raise exception 'Solo profes y administradores.'; end if;
+  return query
+  select r.id, r.tipo, r.objeto_id, r.contenido, r.motivo, r.detalle, r.estado,
+         r.accion, r.created_at,
+         a.username, a.display_name,
+         b.username, b.display_name, b.profile_photo,
+         (select count(*) from public.reportes x where x.reportado_id = r.reportado_id)
+  from public.reportes r
+  left join public.profiles a on a.id = r.reportante_id
+  left join public.profiles b on b.id = r.reportado_id
+  where r.estado = p_estado
+  order by r.created_at desc
+  limit 200;
+end $$;
+
+-- Reportes pendientes (globito en el menú de profes y admins).
+create or replace function public.reportes_pendientes()
+returns int
+language sql stable security definer set search_path = public as $$
+  select case when public.is_staff()
+    then (select count(*)::int from public.reportes where estado = 'pendiente')
+    else 0 end
+$$;
+
+-- Acciones: 'eliminar' (borra el contenido reportado) o 'descartar'.
+create or replace function public.moderar_reporte(p_reporte bigint, p_accion text)
+returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  r public.reportes;
+begin
+  if not public.is_staff() then raise exception 'Solo profes y administradores.'; end if;
+  select * into r from public.reportes where id = p_reporte for update;
+  if r.id is null then raise exception 'Reporte no encontrado.'; end if;
+
+  if p_accion = 'eliminar' then
+    if r.tipo = 'mensaje' then
+      delete from public.direct_messages where id = r.objeto_id;
+    elsif r.tipo = 'publicacion' then
+      delete from public.discussion_spaces where id = r.objeto_id;
+    elsif r.tipo = 'respuesta' then
+      delete from public.discussion_replies where id = r.objeto_id;
+    end if;
+    -- Todos los reportes de ese mismo contenido quedan resueltos.
+    update public.reportes
+    set estado = 'resuelto', accion = 'eliminado',
+        revisado_por = auth.uid(), revisado_en = now()
+    where tipo = r.tipo and objeto_id is not distinct from r.objeto_id
+      and estado = 'pendiente'
+      and (r.tipo <> 'usuario' or id = r.id);
+  elsif p_accion = 'descartar' then
+    update public.reportes
+    set estado = 'descartado', accion = 'descartado',
+        revisado_por = auth.uid(), revisado_en = now()
+    where id = r.id;
+  else
+    raise exception 'Acción no válida.';
+  end if;
+end $$;
+
+revoke all on function public.bloquear_usuario(text) from public, anon;
+revoke all on function public.desbloquear_usuario(text) from public, anon;
+revoke all on function public.mis_bloqueados() from public, anon;
+revoke all on function public.reportar(text, bigint, text, text, text) from public, anon;
+revoke all on function public.reportes_moderacion(text) from public, anon;
+revoke all on function public.reportes_pendientes() from public, anon;
+revoke all on function public.moderar_reporte(bigint, text) from public, anon;
+grant execute on function public.bloquear_usuario(text) to authenticated;
+grant execute on function public.desbloquear_usuario(text) to authenticated;
+grant execute on function public.mis_bloqueados() to authenticated;
+grant execute on function public.reportar(text, bigint, text, text, text) to authenticated;
+grant execute on function public.reportes_moderacion(text) to authenticated;
+grant execute on function public.reportes_pendientes() to authenticated;
+grant execute on function public.moderar_reporte(bigint, text) to authenticated;
+-- Ekostrellas, racha, inventario y récords controlados por el servidor.
+--
+-- Antes el teléfono calculaba y guardaba todo esto (y se podía alterar).
+-- Ahora vive en la tabla "economia" y solo cambia con estas funciones:
+--   * mi_economia()                  saldo, racha e inventario (aplica los
+--                                    protectores de racha si faltaste días).
+--   * registrar_actividad(ref, c, t) lección terminada: racha y estrellas.
+--   * registrar_partida(juego, v)    partida de DiverKoru: récord y estrellas.
+--   * comprar(producto)              compra en la tienda con precios del servidor.
+--   * usar_ayuda(producto)           gasta una pista o un segundo intento.
+--
+-- Topes contra trampas:
+--   * Una actividad paga hasta 50 ⭐ la primera vez; al repetirla, como mucho
+--     10 ⭐ y una vez al día.
+--   * Los juegos dan como mucho 60 ⭐ al día en total.
+--   * Se rechazan marcas imposibles y partidas enviadas seguidas.
+-- El día se cuenta en la hora de Colombia.
+
+create table if not exists public.economia (
+  user_id uuid primary key references public.profiles(id) on delete cascade,
+  ekostrellas int not null default 0 check (ekostrellas >= 0),
+  racha int not null default 0 check (racha >= 0),
+  ultimo_dia date,
+  pistas int not null default 0 check (pistas >= 0),
+  protectores int not null default 0 check (protectores >= 0),
+  multiplicadores int not null default 0 check (multiplicadores >= 0),
+  segundos_intentos int not null default 0 check (segundos_intentos >= 0),
+  actualizado timestamptz not null default now()
+);
+
+-- Cada vez que se ganan estrellas. Evita cobrar dos veces lo mismo.
+create table if not exists public.ganancias (
+  id bigint generated always as identity primary key,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  origen text not null check (origen in ('actividad', 'juego')),
+  referencia text not null,
+  dia date not null,
+  estrellas int not null,
+  created_at timestamptz not null default now()
+);
+create unique index if not exists ganancias_unica
+  on public.ganancias (user_id, origen, referencia, dia);
+create index if not exists ganancias_usuario_dia
+  on public.ganancias (user_id, origen, dia);
+
+-- Partidas de DiverKoru (para no aceptar envíos en ráfaga).
+create table if not exists public.partidas (
+  id bigint generated always as identity primary key,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  juego text not null,
+  valor int not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists partidas_usuario_fecha
+  on public.partidas (user_id, created_at desc);
+
+-- Sin políticas: solo se usan con las funciones de abajo.
+alter table public.economia enable row level security;
+alter table public.ganancias enable row level security;
+alter table public.partidas enable row level security;
+
+-- Día de hoy en Colombia.
+create or replace function public.hoy_colombia() returns date
+language sql stable as $$
+  select (now() at time zone 'America/Bogota')::date
+$$;
+
+-- Fila de economía del usuario; la crea la primera vez a partir de lo que
+-- el teléfono tenía guardado (con un tope, por si venía inflado).
+create or replace function public._mi_economia_fila(p_user uuid)
+returns public.economia
+language plpgsql security definer set search_path = public as $$
+declare
+  e public.economia;
+  d jsonb;
+  ultimo date;
+begin
+  select * into e from public.economia where user_id = p_user for update;
+  if found then return e; end if;
+
+  select up.data into d
+  from public.user_progress up
+  join public.profiles p on p.username = up.username
+  where p.id = p_user;
+  d := coalesce(d, '{}'::jsonb);
+
+  begin
+    ultimo := left(d ->> 'korulab_last_lesson_', 10)::date;
+  exception when others then
+    ultimo := null;
+  end;
+
+  insert into public.economia
+    (user_id, ekostrellas, racha, ultimo_dia, pistas, protectores,
+     multiplicadores, segundos_intentos)
+  values (
+    p_user,
+    least(greatest(coalesce((d ->> 'korulab_eko_stars_')::int, 0), 0), 5000),
+    least(greatest(coalesce((d ->> 'korulab_daily_streak_')::int, 0), 0), 365),
+    ultimo,
+    least(greatest(coalesce((d ->> 'korulab_hint_credits_')::int, 0), 0), 50),
+    least(greatest(coalesce((d ->> 'korulab_streak_protectors_')::int, 0), 0), 20),
+    least(greatest(coalesce((d ->> 'korulab_star_multipliers_')::int, 0), 0), 20),
+    least(greatest(coalesce((d ->> 'korulab_second_chances_')::int, 0), 0), 50)
+  )
+  on conflict (user_id) do nothing;
+
+  select * into e from public.economia where user_id = p_user for update;
+  return e;
+exception when invalid_text_representation then
+  -- Datos viejos con formato raro: empieza de cero.
+  insert into public.economia (user_id) values (p_user) on conflict do nothing;
+  select * into e from public.economia where user_id = p_user for update;
+  return e;
+end $$;
+
+-- Si faltaste días, usa protectores; si no alcanzan, la racha vuelve a 0.
+-- Devuelve cuántos protectores se usaron.
+create or replace function public._aplicar_dias_perdidos(p_user uuid)
+returns int
+language plpgsql security definer set search_path = public as $$
+declare
+  e public.economia;
+  perdidos int;
+  usados int;
+begin
+  e := public._mi_economia_fila(p_user);
+  if e.ultimo_dia is null then return 0; end if;
+  perdidos := public.hoy_colombia() - e.ultimo_dia - 1;
+  if perdidos <= 0 then return 0; end if;
+  usados := least(e.protectores, perdidos);
+  update public.economia
+  set protectores = protectores - usados,
+      racha = case when usados = perdidos then racha + perdidos else 0 end,
+      ultimo_dia = public.hoy_colombia() - 1,
+      actualizado = now()
+  where user_id = p_user;
+  return usados;
+end $$;
+
+create or replace function public._economia_json(p_user uuid, p_extra jsonb default '{}')
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'ekostrellas', e.ekostrellas,
+    'racha', e.racha,
+    'ultimo_dia', e.ultimo_dia,
+    'estudio_hoy', e.ultimo_dia = public.hoy_colombia(),
+    'pistas', e.pistas,
+    'protectores', e.protectores,
+    'multiplicadores', e.multiplicadores,
+    'segundos_intentos', e.segundos_intentos
+  ) || coalesce(p_extra, '{}'::jsonb)
+  from public.economia e where e.user_id = p_user
+$$;
+
+create or replace function public.mi_economia()
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  yo uuid := auth.uid();
+  usados int;
+begin
+  if yo is null then raise exception 'Debes iniciar sesión.'; end if;
+  usados := public._aplicar_dias_perdidos(yo);
+  return public._economia_json(yo, jsonb_build_object('protectores_usados', usados));
+end $$;
+
+-- Lección o actividad terminada: suma a la racha y paga estrellas.
+create or replace function public.registrar_actividad(
+  p_referencia text,
+  p_correctas int,
+  p_total int
+)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  yo uuid := auth.uid();
+  e public.economia;
+  hoy date := public.hoy_colombia();
+  repetida boolean;
+  ganadas int;
+  filas int;
+begin
+  if yo is null then raise exception 'Debes iniciar sesión.'; end if;
+  if p_referencia is null or length(p_referencia) > 120
+     or p_total is null or p_total < 1 or p_total > 100
+     or p_correctas is null or p_correctas < 0 or p_correctas > p_total then
+    raise exception 'Resultado no válido.';
+  end if;
+
+  perform public._aplicar_dias_perdidos(yo);
+  e := public._mi_economia_fila(yo);
+
+  -- Racha: cuenta el día una sola vez.
+  if e.ultimo_dia is distinct from hoy then
+    update public.economia
+    set racha = case when e.ultimo_dia = hoy - 1 and e.racha > 0
+                     then e.racha + 1 else 1 end,
+        ultimo_dia = hoy,
+        actualizado = now()
+    where user_id = yo;
+  end if;
+
+  -- Estrellas: completo la primera vez; repetir paga poco y una vez al día.
+  repetida := exists (
+    select 1 from public.ganancias
+    where user_id = yo and origen = 'actividad' and referencia = p_referencia
+  );
+  ganadas := (p_correctas * 50) / p_total;
+  if repetida then ganadas := least(ganadas, 10); end if;
+
+  insert into public.ganancias (user_id, origen, referencia, dia, estrellas)
+  values (yo, 'actividad', p_referencia, hoy, ganadas)
+  on conflict (user_id, origen, referencia, dia) do nothing;
+  get diagnostics filas = row_count;
+  if filas = 0 then ganadas := 0; end if;
+
+  -- Doble de ekostrellas.
+  select * into e from public.economia where user_id = yo for update;
+  if ganadas > 0 and e.multiplicadores > 0 then
+    ganadas := ganadas * 2;
+    update public.economia set multiplicadores = multiplicadores - 1
+    where user_id = yo;
+  end if;
+
+  update public.economia
+  set ekostrellas = ekostrellas + ganadas, actualizado = now()
+  where user_id = yo;
+
+  return public._economia_json(yo, jsonb_build_object('ganadas', ganadas));
+end $$;
+
+-- ¿Es posible esta marca en este juego? (sopa: segundos; resto: puntos)
+create or replace function public.diverkoru_marca_valida(p_juego text, p_valor int)
+returns boolean
+language sql immutable as $$
+  select p_valor is not null and p_valor > 0 and case p_juego
+    when 'clasifica' then p_valor <= 120       -- 60 s, medio segundo por objeto
+    when 'trivia' then p_valor <= 250
+    when 'gotas' then p_valor <= 1500
+    when 'sopa_facil' then p_valor between 20 and 100000
+    when 'sopa_medio' then p_valor between 60 and 100000
+    when 'sopa_dificil' then p_valor between 90 and 100000
+    else false
+  end
+$$;
+
+-- El récord del ranking también rechaza marcas imposibles.
+create or replace function public.registrar_record_diverkoru(
+  p_juego text,
+  p_puntos int
+)
+returns int
+language plpgsql security definer set search_path = public as $$
+declare
+  yo uuid := auth.uid();
+  menor boolean := public.diverkoru_menor_es_mejor(p_juego);
+  mejor int;
+begin
+  if yo is null then
+    raise exception 'Debes iniciar sesión.';
+  end if;
+  if not public.diverkoru_marca_valida(p_juego, p_puntos) then
+    raise exception 'Marca no válida';
+  end if;
+
+  insert into public.diverkoru_records (user_id, juego, puntos)
+  values (yo, p_juego, p_puntos)
+  on conflict (user_id, juego) do update
+    set puntos = excluded.puntos, logrado_en = now()
+    where (menor and excluded.puntos < public.diverkoru_records.puntos)
+       or (not menor and excluded.puntos > public.diverkoru_records.puntos);
+
+  select puntos into mejor
+  from public.diverkoru_records
+  where user_id = yo and juego = p_juego;
+  return mejor;
+end $$;
+
+-- Partida terminada: récord y estrellas (con tope diario).
+create or replace function public.registrar_partida(p_juego text, p_valor int)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  yo uuid := auth.uid();
+  hoy date := public.hoy_colombia();
+  ultima timestamptz;
+  partida bigint;
+  mejor int;
+  ganadas int;
+  ganado_hoy int;
+begin
+  if yo is null then raise exception 'Debes iniciar sesión.'; end if;
+  if not public.diverkoru_marca_valida(p_juego, p_valor) then
+    raise exception 'Marca no válida';
+  end if;
+
+  select max(created_at) into ultima from public.partidas where user_id = yo;
+  if ultima is not null and ultima > now() - interval '10 seconds' then
+    raise exception 'Espera un momento antes de enviar otra partida.';
+  end if;
+  insert into public.partidas (user_id, juego, valor)
+  values (yo, p_juego, p_valor) returning id into partida;
+
+  mejor := public.registrar_record_diverkoru(p_juego, p_valor);
+
+  ganadas := case p_juego
+    when 'clasifica' then least(p_valor / 2, 30)
+    when 'trivia' then least(p_valor, 30)
+    when 'gotas' then least(p_valor / 3, 30)
+    when 'sopa_facil' then 10
+    when 'sopa_medio' then 25
+    when 'sopa_dificil' then 40
+    else 0
+  end;
+  select coalesce(sum(estrellas), 0) into ganado_hoy
+  from public.ganancias where user_id = yo and origen = 'juego' and dia = hoy;
+  ganadas := greatest(0, least(ganadas, 60 - ganado_hoy));
+
+  perform public._mi_economia_fila(yo);
+  if ganadas > 0 then
+    insert into public.ganancias (user_id, origen, referencia, dia, estrellas)
+    values (yo, 'juego', p_juego || ':' || partida, hoy, ganadas);
+    update public.economia
+    set ekostrellas = ekostrellas + ganadas, actualizado = now()
+    where user_id = yo;
+  end if;
+
+  return public._economia_json(yo, jsonb_build_object(
+    'ganadas', ganadas,
+    'record', mejor,
+    'tope_alcanzado', ganado_hoy + ganadas >= 60
+  ));
+end $$;
+
+-- Compras con precios del servidor.
+create or replace function public.comprar(p_producto text)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  yo uuid := auth.uid();
+  precio int;
+  e public.economia;
+begin
+  if yo is null then raise exception 'Debes iniciar sesión.'; end if;
+  precio := case p_producto
+    when 'pista' then 25
+    when 'segundo_intento' then 40
+    when 'multiplicador' then 75
+    when 'protector' then 100
+  end;
+  if precio is null then raise exception 'Producto no válido.'; end if;
+
+  e := public._mi_economia_fila(yo);
+  if e.ekostrellas < precio then
+    raise exception 'No tienes suficientes ekostrellas.';
+  end if;
+  update public.economia
+  set ekostrellas = ekostrellas - precio,
+      pistas = pistas + (p_producto = 'pista')::int,
+      segundos_intentos = segundos_intentos + (p_producto = 'segundo_intento')::int,
+      multiplicadores = multiplicadores + (p_producto = 'multiplicador')::int,
+      protectores = protectores + (p_producto = 'protector')::int,
+      actualizado = now()
+  where user_id = yo;
+  return public._economia_json(yo);
+end $$;
+
+-- Gasta una pista o un segundo intento. Devuelve false si no tenía.
+create or replace function public.usar_ayuda(p_producto text)
+returns boolean
+language plpgsql security definer set search_path = public as $$
+declare
+  yo uuid := auth.uid();
+  filas int;
+begin
+  if yo is null then raise exception 'Debes iniciar sesión.'; end if;
+  perform public._mi_economia_fila(yo);
+  if p_producto = 'pista' then
+    update public.economia set pistas = pistas - 1, actualizado = now()
+    where user_id = yo and pistas > 0;
+  elsif p_producto = 'segundo_intento' then
+    update public.economia
+    set segundos_intentos = segundos_intentos - 1, actualizado = now()
+    where user_id = yo and segundos_intentos > 0;
+  else
+    raise exception 'Ayuda no válida.';
+  end if;
+  get diagnostics filas = row_count;
+  return filas > 0;
+end $$;
+
+-- El perfil público toma la racha del servidor.
+create or replace function public.get_public_profile(p_username text)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  handle text := lower(trim(both '@' from trim(p_username)));
+  mi_rol text;
+  mi_usuario text;
+  ve boolean;
+  result jsonb;
+begin
+  if auth.uid() is null then
+    raise exception 'Debes iniciar sesión.';
+  end if;
+
+  select role, username into mi_rol, mi_usuario
+  from public.profiles where id = auth.uid();
+  ve := coalesce(mi_rol in ('teacher', 'admin'), false)
+        or coalesce(mi_usuario = handle, false);
+
+  select jsonb_build_object(
+    'username', p.username,
+    'display_name', p.display_name,
+    'bio', p.bio,
+    'location', p.location,
+    'occupation', p.occupation,
+    'learning_goal', p.learning_goal,
+    'profile_photo', p.profile_photo,
+    'banner', p.banner,
+    'role', p.role,
+    'created_at', p.created_at,
+    'ver_progreso', ve,
+    'completed_lessons', case when ve then coalesce(
+      jsonb_array_length(up.data -> 'korulab_course_progress_'), 0) end,
+    'daily_streak', case when ve then coalesce(e.racha,
+      (up.data ->> 'korulab_daily_streak_')::int, 0) end,
+    'posts_count', (
+      select count(*) from public.discussion_spaces d
+      where d.author_handle = p.username),
+    'replies_count', case when ve then (
+      select count(*) from public.discussion_replies r
+      where r.author_handle = p.username) end
+  )
+  into result
+  from public.profiles p
+  left join public.user_progress up on up.username = p.username
+  left join public.economia e on e.user_id = p.id
+  where p.username = handle;
+
+  return result;
+end
+$$;
+
+revoke all on function public._mi_economia_fila(uuid) from public, anon, authenticated;
+revoke all on function public._aplicar_dias_perdidos(uuid) from public, anon, authenticated;
+revoke all on function public._economia_json(uuid, jsonb) from public, anon, authenticated;
+revoke all on function public.mi_economia() from public, anon;
+revoke all on function public.registrar_actividad(text, int, int) from public, anon;
+revoke all on function public.registrar_partida(text, int) from public, anon;
+revoke all on function public.comprar(text) from public, anon;
+revoke all on function public.usar_ayuda(text) from public, anon;
+grant execute on function public.mi_economia() to authenticated;
+grant execute on function public.registrar_actividad(text, int, int) to authenticated;
+grant execute on function public.registrar_partida(text, int) to authenticated;
+grant execute on function public.comprar(text) to authenticated;
+grant execute on function public.usar_ayuda(text) to authenticated;
+grant execute on function public.get_public_profile(text) to authenticated;
+
+-- Misiones, retos entre amigos, tareas de los profes y respuestas por
+-- pregunta (para el panel del profe).
+--
+-- Requiere 20261205000000_economia_en_servidor.sql (tablas economia, ganancias y
+-- partidas) y 20261126000000_amigos_y_chats.sql (friendships).
+--
+-- * mis_misiones()                    misiones del día y de la semana con su
+--                                     progreso (lo calcula el servidor).
+-- * reclamar_mision(id)               cobra la recompensa de una misión cumplida.
+-- * crear_reto(amigo, juego)          reta a un amigo a superar tu última partida.
+-- * responder_reto(id, aceptar)       el retado acepta o rechaza.
+-- * resolver_mis_retos()              decide los retos con las partidas jugadas.
+-- * mis_retos()                       retos enviados y recibidos.
+-- * avance_curso(referencias)         (profes) avance de cada estudiante.
+-- * resumen_respuestas(referencias)   (profes) preguntas que más se fallan.
+--
+-- El día y la semana se cuentan en la hora de Colombia (lunes a domingo).
+
+-- Las ganancias ahora también pueden venir de misiones y retos.
+alter table public.ganancias drop constraint if exists ganancias_origen_check;
+alter table public.ganancias add constraint ganancias_origen_check
+  check (origen in ('actividad', 'juego', 'mision', 'reto'));
+
+-- Lunes de la semana actual en Colombia.
+create or replace function public.semana_colombia() returns date
+language sql stable as $$
+  select date_trunc('week', public.hoy_colombia())::date
+$$;
+
+-- ─────────────────────────────────────────────
+--  Misiones
+-- ─────────────────────────────────────────────
+
+-- Definición de las misiones vigentes. Cada día hay tres misiones diarias
+-- (la tercera rota según el día) y cada semana cuatro semanales.
+create or replace function public._misiones_vigentes()
+returns table (
+  id text,
+  periodo text,
+  titulo text,
+  descripcion text,
+  meta int,
+  recompensa int,
+  medida text
+)
+language sql stable as $$
+  with dia as (select extract(doy from public.hoy_colombia())::int % 3 as n)
+  select * from (values
+    ('diaria_actividades', 'diaria', 'Aprende algo nuevo',
+     'Completa 2 actividades de Ruta Eko hoy.', 2, 15, 'actividades_hoy'),
+    ('diaria_juego', 'diaria', 'Un rato en DiverKoru',
+     'Juega 1 partida de DiverKoru hoy.', 1, 10, 'partidas_hoy')
+  ) as v(id, periodo, titulo, descripcion, meta, recompensa, medida)
+  union all
+  select r.id, r.periodo, r.titulo, r.descripcion, r.meta, r.recompensa,
+         r.medida
+  from (values
+    (0, 'diaria_extra_actividades', 'diaria', 'Maratón ecológica',
+     'Completa 4 actividades hoy.', 4, 25, 'actividades_hoy'),
+    (1, 'diaria_extra_juegos', 'diaria', 'Jugador del día',
+     'Juega 3 partidas de DiverKoru hoy.', 3, 20, 'partidas_hoy'),
+    (2, 'diaria_diario', 'diaria', 'Acción en el mundo real',
+     'Registra 1 reto ecológico en tu diario hoy.', 1, 20, 'diario_hoy')
+  ) as r(n, id, periodo, titulo, descripcion, meta, recompensa, medida)
+  join dia on r.n = dia.n
+  union all
+  select * from (values
+    ('semanal_actividades', 'semanal', 'Semana de estudio',
+     'Completa 10 actividades esta semana.', 10, 60, 'actividades_semana'),
+    ('semanal_dias', 'semanal', 'Constancia',
+     'Estudia 5 días distintos esta semana.', 5, 80, 'dias_semana'),
+    ('semanal_juegos', 'semanal', 'Fan de DiverKoru',
+     'Juega 5 partidas esta semana.', 5, 40, 'partidas_semana'),
+    ('semanal_diario', 'semanal', 'Guardián del planeta',
+     'Registra 2 retos ecológicos en tu diario esta semana.', 2, 50,
+     'diario_semana')
+  ) as s(id, periodo, titulo, descripcion, meta, recompensa, medida)
+$$;
+
+-- Cuánto lleva el usuario en una medida.
+create or replace function public._medida_mision(p_user uuid, p_medida text)
+returns int
+language plpgsql stable security definer set search_path = public as $$
+declare
+  hoy date := public.hoy_colombia();
+  lunes date := public.semana_colombia();
+  usuario text;
+  r int;
+begin
+  case p_medida
+    when 'actividades_hoy' then
+      select count(*) into r from public.ganancias
+      where user_id = p_user and origen = 'actividad' and dia = hoy;
+    when 'actividades_semana' then
+      select count(*) into r from public.ganancias
+      where user_id = p_user and origen = 'actividad' and dia >= lunes;
+    when 'dias_semana' then
+      select count(distinct dia) into r from public.ganancias
+      where user_id = p_user and origen = 'actividad' and dia >= lunes;
+    when 'partidas_hoy' then
+      select count(*) into r from public.partidas
+      where user_id = p_user
+        and (created_at at time zone 'America/Bogota')::date = hoy;
+    when 'partidas_semana' then
+      select count(*) into r from public.partidas
+      where user_id = p_user
+        and (created_at at time zone 'America/Bogota')::date >= lunes;
+    when 'diario_hoy', 'diario_semana' then
+      select username into usuario from public.profiles where id = p_user;
+      select count(*) into r from public.eco_journal_entries
+      where username = usuario
+        and (created_at at time zone 'America/Bogota')::date
+            >= case when p_medida = 'diario_hoy' then hoy else lunes end;
+    else
+      r := 0;
+  end case;
+  return coalesce(r, 0);
+end $$;
+
+-- Referencia con la que se cobra una misión (una vez por día o por semana).
+create or replace function public._referencia_mision(p_id text, p_periodo text)
+returns text
+language sql stable as $$
+  select p_id || ':' || case when p_periodo = 'diaria'
+    then public.hoy_colombia() else public.semana_colombia() end
+$$;
+
+create or replace function public.mis_misiones()
+returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  yo uuid := auth.uid();
+begin
+  if yo is null then raise exception 'Debes iniciar sesión.'; end if;
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', m.id,
+      'periodo', m.periodo,
+      'titulo', m.titulo,
+      'descripcion', m.descripcion,
+      'meta', m.meta,
+      'recompensa', m.recompensa,
+      'progreso', least(public._medida_mision(yo, m.medida), m.meta),
+      'reclamada', exists (
+        select 1 from public.ganancias g
+        where g.user_id = yo and g.origen = 'mision'
+          and g.referencia = public._referencia_mision(m.id, m.periodo)
+      ),
+      'vence', case when m.periodo = 'diaria'
+        then public.hoy_colombia() + 1
+        else public.semana_colombia() + 7 end
+    ) order by m.periodo, m.recompensa)
+    from public._misiones_vigentes() m
+  ), '[]'::jsonb);
+end $$;
+
+create or replace function public.reclamar_mision(p_id text)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  yo uuid := auth.uid();
+  m record;
+  ref text;
+  filas int;
+begin
+  if yo is null then raise exception 'Debes iniciar sesión.'; end if;
+  select * into m from public._misiones_vigentes() v where v.id = p_id;
+  if not found then raise exception 'Esa misión no está disponible.'; end if;
+  if public._medida_mision(yo, m.medida) < m.meta then
+    raise exception 'Todavía no cumples esta misión.';
+  end if;
+
+  ref := public._referencia_mision(m.id, m.periodo);
+  if exists (
+    select 1 from public.ganancias
+    where user_id = yo and origen = 'mision' and referencia = ref
+  ) then
+    raise exception 'Ya reclamaste esta misión.';
+  end if;
+
+  perform public._mi_economia_fila(yo);
+  insert into public.ganancias (user_id, origen, referencia, dia, estrellas)
+  values (yo, 'mision', ref, public.hoy_colombia(), m.recompensa)
+  on conflict (user_id, origen, referencia, dia) do nothing;
+  get diagnostics filas = row_count;
+  if filas = 0 then raise exception 'Ya reclamaste esta misión.'; end if;
+
+  update public.economia
+  set ekostrellas = ekostrellas + m.recompensa, actualizado = now()
+  where user_id = yo;
+
+  return public._economia_json(yo, jsonb_build_object('ganadas', m.recompensa));
+end $$;
+
+-- Cuántas misiones ha cobrado el usuario (para los logros).
+create or replace function public.misiones_cumplidas()
+returns int
+language sql stable security definer set search_path = public as $$
+  select count(*)::int from public.ganancias
+  where user_id = auth.uid() and origen = 'mision'
+$$;
+
+-- ─────────────────────────────────────────────
+--  Retos entre amigos
+-- ─────────────────────────────────────────────
+
+create table if not exists public.retos_amigos (
+  id bigint generated always as identity primary key,
+  retador_id uuid not null references public.profiles(id) on delete cascade,
+  retado_id uuid not null references public.profiles(id) on delete cascade,
+  juego text not null,
+  marca int not null,
+  estado text not null default 'pendiente' check (estado in
+    ('pendiente', 'aceptado', 'ganado', 'perdido', 'rechazado', 'vencido')),
+  -- Marca del retado al jugar (ganado = el retado superó la marca).
+  respuesta int,
+  creado timestamptz not null default now(),
+  aceptado_en timestamptz,
+  vence timestamptz not null default now() + interval '3 days',
+  resuelto_en timestamptz,
+  check (retador_id <> retado_id)
+);
+create index if not exists retos_amigos_retado_idx
+  on public.retos_amigos (retado_id, estado);
+create index if not exists retos_amigos_retador_idx
+  on public.retos_amigos (retador_id, estado);
+
+alter table public.retos_amigos enable row level security;
+
+drop policy if exists retos_select on public.retos_amigos;
+create policy retos_select on public.retos_amigos for select to authenticated
+  using (retador_id = auth.uid() or retado_id = auth.uid());
+-- Se crean y cambian solo con las funciones de abajo.
+
+create or replace function public._son_amigos(a uuid, b uuid)
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.friendships
+    where status = 'accepted'
+      and least(requester_id, addressee_id) = least(a, b)
+      and greatest(requester_id, addressee_id) = greatest(a, b)
+  ) and not exists (
+    select 1 from public.bloqueos
+    where (bloqueador_id = a and bloqueado_id = b)
+       or (bloqueador_id = b and bloqueado_id = a)
+  )
+$$;
+
+create or replace function public.crear_reto(p_amigo text, p_juego text)
+returns bigint
+language plpgsql security definer set search_path = public as $$
+declare
+  yo uuid := auth.uid();
+  amigo uuid;
+  marca int;
+  nuevo bigint;
+begin
+  if yo is null then raise exception 'Debes iniciar sesión.'; end if;
+  select id into amigo from public.profiles
+  where username = lower(trim(both '@' from p_amigo));
+  if amigo is null then raise exception 'No encontramos a esa persona.'; end if;
+  if not public._son_amigos(yo, amigo) then
+    raise exception 'Solo puedes retar a tus amigos.';
+  end if;
+
+  -- La marca es tu última partida en ese juego (de la última media hora).
+  select valor into marca from public.partidas
+  where user_id = yo and juego = p_juego
+    and created_at > now() - interval '30 minutes'
+  order by created_at desc limit 1;
+  if marca is null then
+    raise exception 'Juega una partida primero para retar con tu marca.';
+  end if;
+
+  if (select count(*) from public.retos_amigos
+      where retador_id = yo and creado > now() - interval '1 day') >= 10 then
+    raise exception 'Ya enviaste muchos retos hoy. Vuelve mañana.';
+  end if;
+  if exists (
+    select 1 from public.retos_amigos
+    where retador_id = yo and retado_id = amigo and juego = p_juego
+      and estado in ('pendiente', 'aceptado') and vence > now()
+  ) then
+    raise exception 'Ya tienes un reto abierto con esa persona en este juego.';
+  end if;
+
+  insert into public.retos_amigos (retador_id, retado_id, juego, marca)
+  values (yo, amigo, p_juego, marca)
+  returning id into nuevo;
+  return nuevo;
+end $$;
+
+create or replace function public.responder_reto(p_id bigint, p_aceptar boolean)
+returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update public.retos_amigos
+  set estado = case when p_aceptar then 'aceptado' else 'rechazado' end,
+      aceptado_en = case when p_aceptar then now() end,
+      resuelto_en = case when p_aceptar then null else now() end
+  where id = p_id and retado_id = auth.uid() and estado = 'pendiente'
+    and vence > now();
+  if not found then raise exception 'Ese reto ya no está disponible.'; end if;
+end $$;
+
+-- Decide los retos aceptados con la primera partida jugada después de
+-- aceptarlos. Quien gana se lleva 10 ⭐ (hasta 30 ⭐ al día por retos).
+-- Devuelve los retos que se acaban de decidir.
+create or replace function public.resolver_mis_retos()
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  yo uuid := auth.uid();
+  hoy date := public.hoy_colombia();
+  r record;
+  valor int;
+  supera boolean;
+  ganador uuid;
+  premio int;
+  decididos jsonb := '[]'::jsonb;
+begin
+  if yo is null then raise exception 'Debes iniciar sesión.'; end if;
+
+  -- Los que nadie jugó a tiempo se vencen.
+  update public.retos_amigos
+  set estado = 'vencido', resuelto_en = now()
+  where (retado_id = yo or retador_id = yo)
+    and estado in ('pendiente', 'aceptado') and vence <= now();
+
+  for r in
+    select * from public.retos_amigos
+    where retado_id = yo and estado = 'aceptado'
+    for update
+  loop
+    select p.valor into valor from public.partidas p
+    where p.user_id = yo and p.juego = r.juego and p.created_at >= r.aceptado_en
+    order by p.created_at asc limit 1;
+    continue when valor is null;
+
+    supera := case when public.diverkoru_menor_es_mejor(r.juego)
+      then valor < r.marca else valor > r.marca end;
+    ganador := case when supera then r.retado_id else r.retador_id end;
+
+    update public.retos_amigos
+    set estado = case when supera then 'ganado' else 'perdido' end,
+        respuesta = valor, resuelto_en = now()
+    where id = r.id;
+
+    select greatest(0, least(10, 30 - coalesce(sum(estrellas), 0))) into premio
+    from public.ganancias
+    where user_id = ganador and origen = 'reto' and dia = hoy;
+    if premio > 0 then
+      perform public._mi_economia_fila(ganador);
+      insert into public.ganancias (user_id, origen, referencia, dia, estrellas)
+      values (ganador, 'reto', 'reto:' || r.id, hoy, premio)
+      on conflict do nothing;
+      update public.economia
+      set ekostrellas = ekostrellas + premio, actualizado = now()
+      where user_id = ganador;
+    end if;
+
+    decididos := decididos || jsonb_build_object(
+      'id', r.id, 'juego', r.juego, 'marca', r.marca,
+      'respuesta', valor, 'superado', supera,
+      'premio', case when ganador = yo then premio else 0 end
+    );
+  end loop;
+  return decididos;
+end $$;
+
+create or replace function public.mis_retos()
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id', r.id,
+    'juego', r.juego,
+    'marca', r.marca,
+    'estado', case when r.estado in ('pendiente', 'aceptado')
+                    and r.vence <= now() then 'vencido' else r.estado end,
+    'respuesta', r.respuesta,
+    'creado', r.creado,
+    'vence', r.vence,
+    'enviado', r.retador_id = auth.uid(),
+    'otro_usuario', o.username,
+    'otro_nombre', coalesce(nullif(trim(o.display_name), ''), o.username)
+  ) order by r.creado desc), '[]'::jsonb)
+  from public.retos_amigos r
+  join public.profiles o
+    on o.id = case when r.retador_id = auth.uid()
+                   then r.retado_id else r.retador_id end
+  where (r.retador_id = auth.uid() or r.retado_id = auth.uid())
+    and r.creado > now() - interval '14 days'
+$$;
+
+-- Push: reto nuevo (al retado) y reto decidido (al retador).
+drop trigger if exists pedir_push on public.retos_amigos;
+create trigger pedir_push
+  after insert on public.retos_amigos
+  for each row execute function public.trg_pedir_push('retos_amigos');
+
+drop trigger if exists pedir_push_resuelto on public.retos_amigos;
+create trigger pedir_push_resuelto
+  after update of estado on public.retos_amigos
+  for each row
+  when (old.estado = 'aceptado' and new.estado in ('ganado', 'perdido'))
+  execute function public.trg_pedir_push('retos_amigos_resuelto');
+
+-- ─────────────────────────────────────────────
+--  Tareas de los profes
+-- ─────────────────────────────────────────────
+
+create table if not exists public.tareas (
+  id bigint generated always as identity primary key,
+  profesor_username text not null,
+  curso_id bigint not null references public.teacher_courses(id) on delete cascade,
+  titulo text not null check (length(trim(titulo)) between 1 and 80),
+  instrucciones text not null default '' check (length(instrucciones) <= 500),
+  fecha_limite date not null,
+  creado timestamptz not null default now()
+);
+create index if not exists tareas_fecha_idx on public.tareas (fecha_limite);
+
+alter table public.tareas enable row level security;
+
+drop policy if exists tareas_select on public.tareas;
+create policy tareas_select on public.tareas for select to authenticated
+  using (true);
+drop policy if exists tareas_insert on public.tareas;
+create policy tareas_insert on public.tareas for insert to authenticated
+  with check (public.is_staff() and profesor_username = public.my_username());
+drop policy if exists tareas_update on public.tareas;
+create policy tareas_update on public.tareas for update to authenticated
+  using (profesor_username = public.my_username() or public.is_admin())
+  with check (profesor_username = public.my_username() or public.is_admin());
+drop policy if exists tareas_delete on public.tareas;
+create policy tareas_delete on public.tareas for delete to authenticated
+  using (profesor_username = public.my_username() or public.is_admin());
+
+drop trigger if exists pedir_push on public.tareas;
+create trigger pedir_push
+  after insert on public.tareas
+  for each row execute function public.trg_pedir_push('tareas');
+
+-- ─────────────────────────────────────────────
+--  Respuestas por pregunta y panel del profe
+-- ─────────────────────────────────────────────
+
+create table if not exists public.respuestas_actividad (
+  id bigint generated always as identity primary key,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  referencia text not null check (length(referencia) <= 120),
+  pregunta text not null check (length(pregunta) <= 400),
+  correcta boolean not null,
+  creado timestamptz not null default now()
+);
+create index if not exists respuestas_referencia_idx
+  on public.respuestas_actividad (referencia);
+
+alter table public.respuestas_actividad enable row level security;
+
+drop policy if exists respuestas_insert on public.respuestas_actividad;
+create policy respuestas_insert on public.respuestas_actividad
+  for insert to authenticated with check (user_id = auth.uid());
+drop policy if exists respuestas_select on public.respuestas_actividad;
+create policy respuestas_select on public.respuestas_actividad
+  for select to authenticated using (user_id = auth.uid() or public.is_staff());
+
+-- Avance de cada estudiante en un grupo de actividades (las de un curso).
+-- "completo_el" es el día en que terminó la última que le faltaba.
+create or replace function public.avance_curso(p_referencias text[])
+returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.is_staff() then
+    raise exception 'Solo los profes pueden ver el avance.';
+  end if;
+  return coalesce((
+    select jsonb_agg(fila order by fila ->> 'nombre')
+    from (
+      select jsonb_build_object(
+        'username', p.username,
+        'nombre', coalesce(nullif(trim(p.display_name), ''), p.username),
+        'completadas', count(distinct g.referencia),
+        'completo_el', case when count(distinct g.referencia)
+                                 >= cardinality(p_referencias)
+                            then max(g.primera) end,
+        'ultima', max(g.ultima)
+      ) as fila
+      from public.profiles p
+      left join (
+        select user_id, referencia, min(dia) as primera, max(dia) as ultima
+        from public.ganancias
+        where origen = 'actividad' and referencia = any (p_referencias)
+        group by user_id, referencia
+      ) g on g.user_id = p.id
+      where p.role = 'student'
+      group by p.id, p.username, p.display_name
+    ) t
+  ), '[]'::jsonb);
+end $$;
+
+-- Preguntas de esas actividades ordenadas por cuántas veces se fallaron.
+create or replace function public.resumen_respuestas(p_referencias text[])
+returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.is_staff() then
+    raise exception 'Solo los profes pueden ver este resumen.';
+  end if;
+  return coalesce((
+    select jsonb_agg(fila order by (fila ->> 'fallos')::int desc)
+    from (
+      select jsonb_build_object(
+        'referencia', referencia,
+        'pregunta', pregunta,
+        'intentos', count(*),
+        'fallos', count(*) filter (where not correcta),
+        'estudiantes', count(distinct user_id)
+      ) as fila
+      from public.respuestas_actividad
+      where referencia = any (p_referencias)
+      group by referencia, pregunta
+    ) t
+  ), '[]'::jsonb);
+end $$;
+
+-- ─────────────────────────────────────────────
+--  Permisos
+-- ─────────────────────────────────────────────
+
+revoke all on function public._misiones_vigentes() from public, anon, authenticated;
+revoke all on function public._medida_mision(uuid, text) from public, anon, authenticated;
+revoke all on function public._son_amigos(uuid, uuid) from public, anon, authenticated;
+revoke all on function public.mis_misiones() from public, anon;
+revoke all on function public.reclamar_mision(text) from public, anon;
+revoke all on function public.misiones_cumplidas() from public, anon;
+revoke all on function public.crear_reto(text, text) from public, anon;
+revoke all on function public.responder_reto(bigint, boolean) from public, anon;
+revoke all on function public.resolver_mis_retos() from public, anon;
+revoke all on function public.mis_retos() from public, anon;
+revoke all on function public.avance_curso(text[]) from public, anon;
+revoke all on function public.resumen_respuestas(text[]) from public, anon;
+grant execute on function public.mis_misiones() to authenticated;
+grant execute on function public.reclamar_mision(text) to authenticated;
+grant execute on function public.misiones_cumplidas() to authenticated;
+grant execute on function public.crear_reto(text, text) to authenticated;
+grant execute on function public.responder_reto(bigint, boolean) to authenticated;
+grant execute on function public.resolver_mis_retos() to authenticated;
+grant execute on function public.mis_retos() to authenticated;
+grant execute on function public.avance_curso(text[]) to authenticated;
+grant execute on function public.resumen_respuestas(text[]) to authenticated;
+
+-- ===== 20261210000000_push_con_secreto.sql =====
+-- La Edge Function "enviar-push" solo atiende llamadas de la base de datos.
+--
+-- Hasta ahora cualquiera que conociera su dirección podía llamarla (está
+-- desplegada sin verificación de JWT). Desde esta migración, el disparador
+-- envía una clave compartida en la cabecera "x-push-secreto" y la función
+-- rechaza las llamadas que no la traen.
+--
+-- La clave NO está en este archivo. Se guarda en dos sitios con el mismo
+-- valor:
+--   * Vault de la base de datos, con el nombre 'push_secreto':
+--       select vault.create_secret('<clave>', 'push_secreto');
+--   * Secreto de la Edge Function: supabase secrets set PUSH_SECRETO=<clave>
+--
+-- Orden para desplegar sin cortar las notificaciones:
+--   1. Crear la clave en los dos sitios.
+--   2. Aplicar esta migración (la función actual ignora la cabecera).
+--   3. Desplegar la versión nueva de enviar-push, que ya la exige.
+--
+-- Reemplaza trg_pedir_push de 20261202000000_push_amistades_korublog.sql.
+
+create or replace function public.trg_pedir_push()
+returns trigger
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_secreto text;
+begin
+  select decrypted_secret into v_secreto
+  from vault.decrypted_secrets
+  where name = 'push_secreto'
+  limit 1;
+
+  if v_secreto is null then
+    raise warning 'Falta el secreto push_secreto en Vault: no se pide la notificación push.';
+    return new;
+  end if;
+
+  perform net.http_post(
+    url := 'https://rnsxdjmywwweqkrxasjg.supabase.co/functions/v1/enviar-push',
+    body := jsonb_build_object(
+      'tabla', coalesce(tg_argv[0], tg_table_name),
+      'id', new.id
+    ),
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'x-push-secreto', v_secreto
+    ),
+    timeout_milliseconds := 8000
+  );
+  return new;
+exception when others then
+  raise warning 'No se pudo pedir la notificación push: %', sqlerrm;
+  return new;
+end $$;

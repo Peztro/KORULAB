@@ -1,5 +1,5 @@
 import 'dart:typed_data';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 import '../servicio_bd.dart';
 import '../tema/tema_korulab.dart';
@@ -292,8 +292,9 @@ class _EcoChallengeJournalPageState extends State<EcoChallengeJournalPage> {
                           setModalState(() {});
                         }
                       } catch (_) {
-                        if (mounted)
+                        if (mounted) {
                           _showMessage('No se pudieron cargar las fotos.');
+                        }
                       }
                     },
                     icon: const Icon(Icons.photo_library_outlined),
@@ -310,7 +311,7 @@ class _EcoChallengeJournalPageState extends State<EcoChallengeJournalPage> {
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
                         itemCount: photos.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 8),
+                        separatorBuilder: (_, _) => const SizedBox(width: 8),
                         itemBuilder: (context, index) => Stack(
                           children: [
                             ClipRRect(
@@ -326,6 +327,7 @@ class _EcoChallengeJournalPageState extends State<EcoChallengeJournalPage> {
                               top: 2,
                               right: 2,
                               child: IconButton(
+                                tooltip: 'Quitar foto',
                                 onPressed: () =>
                                     setModalState(() => photos.removeAt(index)),
                                 icon: const Icon(Icons.close),
@@ -372,8 +374,9 @@ class _EcoChallengeJournalPageState extends State<EcoChallengeJournalPage> {
       await _loadEntries();
       _showMessage('Tu entrada quedó guardada.');
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         _showMessage('No se pudo guardar la entrada. Inténtalo de nuevo.');
+      }
     }
   }
 

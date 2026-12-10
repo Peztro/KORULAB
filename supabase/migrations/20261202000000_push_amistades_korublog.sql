@@ -5,7 +5,7 @@
 -- * Respuesta en Korublog            → al autor de la publicación.
 --
 -- Usa la misma Edge Function "enviar-push" (actualízala con la versión
--- nueva) y la función trg_pedir_push de 20261201_notificaciones_push.sql,
+-- nueva) y la función trg_pedir_push de 20261201000000_notificaciones_push.sql,
 -- que ahora acepta un nombre de evento como argumento.
 
 -- El disparador manda { tabla, id }. "tabla" es el nombre del evento si se

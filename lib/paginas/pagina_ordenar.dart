@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../tema/tema_korulab.dart';
 import '../widgets/actividad_ui.dart';
 import '../servicio_comentarios.dart';
@@ -127,6 +127,7 @@ class _SortingPageState extends State<SortingPage> {
                   incorrectAttempts: incorrectAttempts,
                   onRetry: _reset,
                   activityName: widget.activity.title,
+                  explicacion: widget.activity.explanation,
                 )
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,

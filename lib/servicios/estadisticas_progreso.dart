@@ -1,13 +1,22 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../datos/catalogo_cursos.dart';
 import '../servicio_bd.dart';
 import '../modelos/modelos_curso.dart';
 import '../paginas/pagina_tienda.dart';
 
-// Gestor de estadísticas del usuario - rastrear respuestas correctas, lecciones completadas, racha diaria y ekostrellas
+/// Estadísticas del usuario: lecciones, precisión, racha, ekostrellas e
+/// inventario de la tienda.
+///
+/// Las ekostrellas, la racha y el inventario los decide el servidor
+/// (supabase/migrations/20261205000000_economia_en_servidor.sql): el teléfono solo
+/// guarda una copia para mostrarla rápido. Si al terminar una lección no hay
+/// conexión, el resultado queda en espera y se envía la próxima vez.
 class ProgressStats extends ChangeNotifier {
+  static SupabaseClient get _db => Supabase.instance.client;
+
   int _correctAnswers = 0;
   int _totalAnswers = 0;
   int _completedLessons = 0;
@@ -97,13 +106,9 @@ class ProgressStats extends ChangeNotifier {
             ? null
             : DateTime.tryParse(savedDate);
 
-        final today = DateTime.now();
-        final todayDate = DateTime(today.year, today.month, today.day);
-        final hadMissedDays =
-            _lastLessonDate != null &&
-            todayDate.difference(_lastLessonDate!).inDays > 1;
-        activatedProtectors = _activateMissedDayProtectors(todayDate);
-        if (hadMissedDays) await _saveUserProgress();
+        // Lo que no se pudo enviar antes, y luego lo que dice el servidor.
+        await _enviarPendientes(username);
+        activatedProtectors = await _sincronizarEconomia() ?? 0;
       }
     } catch (_) {
     } finally {
@@ -113,26 +118,6 @@ class ProgressStats extends ChangeNotifier {
       }
     }
     return activatedProtectors;
-  }
-
-  int _activateMissedDayProtectors(DateTime today) {
-    final lastLesson = _lastLessonDate;
-    if (lastLesson == null) return 0;
-
-    final missedDays = today.difference(lastLesson).inDays - 1;
-    if (missedDays <= 0) return 0;
-
-    final activated = _streakProtectors < missedDays
-        ? _streakProtectors
-        : missedDays;
-    _streakProtectors -= activated;
-    if (activated == missedDays) {
-      _dailyStreak += missedDays;
-    } else {
-      _dailyStreak = 0;
-    }
-    _lastLessonDate = today.subtract(const Duration(days: 1));
-    return activated;
   }
 
   bool isCourseUnlocked(int courseIndex) {
@@ -193,7 +178,7 @@ class ProgressStats extends ChangeNotifier {
     return false;
   }
 
-  String _activityProgressId(LessonActivity activity) {
+  String referenciaDe(LessonActivity activity) {
     final customId = customActivityIds[activity];
     if (customId != null) return customId;
     for (var courseIndex = 0; courseIndex < courses.length; courseIndex++) {
@@ -250,75 +235,165 @@ class ProgressStats extends ChangeNotifier {
     unawaited(DBService.pushProgress(username));
   }
 
-  bool buyHint() {
-    if (!_courseProgressLoaded || _ekostrellas < RewardShopPage.hintPrice) {
+  // --- Economía en el servidor -----------------------------------------
+
+  /// Copia lo que dice el servidor (saldo, racha e inventario).
+  void aplicarEconomia(Map<String, dynamic> e) {
+    int n(String k) => (e[k] as num?)?.toInt() ?? 0;
+    _ekostrellas = n('ekostrellas');
+    _dailyStreak = n('racha');
+    _hintCredits = n('pistas');
+    _streakProtectors = n('protectores');
+    _starMultipliers = n('multiplicadores');
+    _secondChances = n('segundos_intentos');
+    final dia = e['ultimo_dia'] as String?;
+    _lastLessonDate = dia == null ? null : DateTime.tryParse(dia);
+    unawaited(_saveUserProgress());
+    notifyListeners();
+  }
+
+  /// Pide el estado al servidor. Devuelve cuántos protectores de racha se
+  /// usaron hoy, o null si no hubo conexión.
+  Future<int?> _sincronizarEconomia() async {
+    try {
+      final e = Map<String, dynamic>.from(await _db.rpc('mi_economia') as Map);
+      aplicarEconomia(e);
+      return (e['protectores_usados'] as num?)?.toInt() ?? 0;
+    } catch (e) {
+      debugPrint('No se pudo leer la economía: $e');
+      return null;
+    }
+  }
+
+  String _clavePendientes(String username) => 'korulab_pendientes_$username';
+
+  /// Envía una actividad terminada. Si falla, la deja en espera.
+  Future<void> _registrarActividad(String ref, int correctas, int total) async {
+    // El servidor acepta hasta 100 preguntas: se escala si hay más.
+    var t = total < 1 ? 1 : total;
+    var c = correctas.clamp(0, t);
+    if (t > 100) {
+      c = c * 100 ~/ t;
+      t = 100;
+    }
+    try {
+      final e = await _db.rpc(
+        'registrar_actividad',
+        params: {'p_referencia': ref, 'p_correctas': c, 'p_total': t},
+      );
+      aplicarEconomia(Map<String, dynamic>.from(e as Map));
+    } catch (e) {
+      debugPrint('Actividad en espera (sin conexión): $e');
+      final username = _progressUsername;
+      if (username == null) return;
+      final prefs = await SharedPreferences.getInstance();
+      final lista = prefs.getStringList(_clavePendientes(username)) ?? [];
+      lista.add('$ref|$c|$t');
+      await prefs.setStringList(_clavePendientes(username), lista);
+    }
+  }
+
+  Future<void> _enviarPendientes(String username) async {
+    final prefs = await SharedPreferences.getInstance();
+    final lista = prefs.getStringList(_clavePendientes(username)) ?? [];
+    if (lista.isEmpty) return;
+    final quedan = <String>[];
+    for (final item in lista) {
+      final partes = item.split('|');
+      if (partes.length != 3) continue;
+      try {
+        await _db.rpc(
+          'registrar_actividad',
+          params: {
+            'p_referencia': partes[0],
+            'p_correctas': int.parse(partes[1]),
+            'p_total': int.parse(partes[2]),
+          },
+        );
+      } catch (_) {
+        quedan.add(item);
+      }
+    }
+    await prefs.setStringList(_clavePendientes(username), quedan);
+  }
+
+  /// Vuelve a leer saldo, racha e inventario del servidor (p. ej. tras
+  /// ganar un reto, que paga a quien no estaba jugando).
+  Future<void> refrescarEconomia() async {
+    if (_progressUsername == null) return;
+    await _sincronizarEconomia();
+  }
+
+  /// Vuelve a enviar las lecciones que quedaron en espera y actualiza el
+  /// saldo. Se llama cuando regresa la conexión.
+  Future<void> reintentarPendientes() async {
+    final username = _progressUsername;
+    if (username == null) return;
+    try {
+      await _enviarPendientes(username);
+      await _sincronizarEconomia();
+    } catch (e) {
+      debugPrint('No se pudo reintentar lo pendiente: $e');
+    }
+  }
+
+  Future<bool> _comprar(String producto, int precio) async {
+    if (!_courseProgressLoaded || _ekostrellas < precio) return false;
+    try {
+      final e = await _db.rpc('comprar', params: {'p_producto': producto});
+      aplicarEconomia(Map<String, dynamic>.from(e as Map));
+      return true;
+    } catch (e) {
+      debugPrint('No se pudo comprar $producto: $e');
+      await _sincronizarEconomia();
       return false;
     }
-    _ekostrellas -= RewardShopPage.hintPrice;
-    _hintCredits++;
-    unawaited(_saveUserProgress());
-    notifyListeners();
-    return true;
   }
 
-  bool buyStreakProtector() {
-    if (!_courseProgressLoaded ||
-        _ekostrellas < RewardShopPage.streakProtectorPrice) {
-      return false;
+  Future<bool> buyHint() => _comprar('pista', RewardShopPage.hintPrice);
+
+  Future<bool> buyStreakProtector() =>
+      _comprar('protector', RewardShopPage.streakProtectorPrice);
+
+  Future<bool> buyStarMultiplier() =>
+      _comprar('multiplicador', RewardShopPage.starMultiplierPrice);
+
+  Future<bool> buySecondChance() =>
+      _comprar('segundo_intento', RewardShopPage.secondChancePrice);
+
+  /// Usa una ayuda al instante y le avisa al servidor por detrás.
+  bool _usarAyuda(String producto) {
+    if (producto == 'pista') {
+      if (_hintCredits <= 0) return false;
+      _hintCredits--;
+    } else {
+      if (_secondChances <= 0) return false;
+      _secondChances--;
     }
-    _ekostrellas -= RewardShopPage.streakProtectorPrice;
-    _streakProtectors++;
     unawaited(_saveUserProgress());
     notifyListeners();
+    unawaited(_avisarAyuda(producto));
     return true;
   }
 
-  bool buyStarMultiplier() {
-    if (!_courseProgressLoaded ||
-        _ekostrellas < RewardShopPage.starMultiplierPrice) {
-      return false;
+  Future<void> _avisarAyuda(String producto) async {
+    try {
+      await _db.rpc('usar_ayuda', params: {'p_producto': producto});
+    } catch (e) {
+      debugPrint('No se pudo registrar la ayuda: $e');
     }
-    _ekostrellas -= RewardShopPage.starMultiplierPrice;
-    _starMultipliers++;
-    unawaited(_saveUserProgress());
-    notifyListeners();
-    return true;
   }
 
-  bool buySecondChance() {
-    if (!_courseProgressLoaded ||
-        _ekostrellas < RewardShopPage.secondChancePrice) {
-      return false;
-    }
-    _ekostrellas -= RewardShopPage.secondChancePrice;
-    _secondChances++;
-    unawaited(_saveUserProgress());
-    notifyListeners();
-    return true;
-  }
+  bool useHint() => _usarAyuda('pista');
 
-  bool useHint() {
-    if (_hintCredits <= 0) return false;
-    _hintCredits--;
-    unawaited(_saveUserProgress());
-    notifyListeners();
-    return true;
-  }
-
-  bool useSecondChance() {
-    if (_secondChances <= 0) return false;
-    _secondChances--;
-    unawaited(_saveUserProgress());
-    notifyListeners();
-    return true;
-  }
+  bool useSecondChance() => _usarAyuda('segundo_intento');
 
   bool isTeacherLessonCompleted(int lessonId) {
     return _completedActivityIds.contains('teacher:$lessonId');
   }
 
   bool isActivityCompleted(LessonActivity activity) {
-    return _completedActivityIds.contains(_activityProgressId(activity));
+    return _completedActivityIds.contains(referenciaDe(activity));
   }
 
   bool completeTeacherLesson(int lessonId) {
@@ -326,35 +401,13 @@ class ProgressStats extends ChangeNotifier {
         !_completedActivityIds.add('teacher:$lessonId')) {
       return false;
     }
-    _recordLessonDay();
     _correctAnswers++;
     _totalAnswers++;
     _completedLessons++;
-    if (_starMultipliers > 0) {
-      _starMultipliers--;
-      _ekostrellas += 100;
-    } else {
-      _ekostrellas += 50;
-    }
     unawaited(_saveUserProgress());
     notifyListeners();
+    unawaited(_registrarActividad('teacher:$lessonId', 1, 1));
     return true;
-  }
-
-  void _recordLessonDay() {
-    final today = DateTime.now();
-    final todayDate = DateTime(today.year, today.month, today.day);
-    if (_lastLessonDate == todayDate) return;
-    if (_lastLessonDate == null) {
-      _dailyStreak = 1;
-    } else {
-      _activateMissedDayProtectors(todayDate);
-      final daysSinceLastLesson = todayDate.difference(_lastLessonDate!).inDays;
-      _dailyStreak = daysSinceLastLesson == 1 && _dailyStreak > 0
-          ? _dailyStreak + 1
-          : 1;
-    }
-    _lastLessonDate = todayDate;
   }
 
   void reportLessonResult(
@@ -363,20 +416,14 @@ class ProgressStats extends ChangeNotifier {
     required LessonActivity activity,
     int incorrectAttempts = 0,
   }) {
-    _recordLessonDay();
     _correctAnswers += correct;
     _totalAnswers += correct + incorrectAttempts;
     _completedLessons += 1;
-    final earnedStars = total > 0 ? (correct * 50 ~/ total) : 0;
-    if (_starMultipliers > 0) {
-      _starMultipliers--;
-      _ekostrellas += earnedStars * 2;
-    } else {
-      _ekostrellas += earnedStars;
-    }
-    _completedActivityIds.add(_activityProgressId(activity));
+    final ref = referenciaDe(activity);
+    _completedActivityIds.add(ref);
     unawaited(_saveUserProgress());
     notifyListeners();
+    unawaited(_registrarActividad(ref, correct, total));
   }
 }
 

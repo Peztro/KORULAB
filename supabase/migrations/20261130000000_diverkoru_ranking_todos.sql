@@ -1,6 +1,6 @@
 -- Ranking global de DiverKoru para todos los juegos.
 --
--- Reemplaza a 20261129_diverkoru_ranking.sql (no hace falta haberlo
+-- Reemplaza a 20261129000000_diverkoru_ranking.sql (no hace falta haberlo
 -- ejecutado: este archivo crea lo que falte).
 --
 -- Juegos y qué se guarda en "puntos":

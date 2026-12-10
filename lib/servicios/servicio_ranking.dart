@@ -37,8 +37,27 @@ class PuestoRanking {
   }
 }
 
+/// Lo que devuelve el servidor al registrar una partida.
+@immutable
+class ResultadoPartida {
+  const ResultadoPartida({
+    required this.ganadas,
+    required this.topeAlcanzado,
+    required this.economia,
+  });
+
+  /// Ekostrellas ganadas en esta partida.
+  final int ganadas;
+
+  /// Ya se ganaron hoy las 60 ⭐ máximas de los juegos.
+  final bool topeAlcanzado;
+
+  /// Saldo, racha e inventario actualizados.
+  final Map<String, dynamic> economia;
+}
+
 /// Ranking global de DiverKoru en Supabase
-/// (supabase/migrations/20261130_diverkoru_ranking_todos.sql).
+/// (supabase/migrations/20261130000000_diverkoru_ranking_todos.sql).
 abstract final class ServicioRanking {
   static SupabaseClient get _db => Supabase.instance.client;
 
@@ -49,6 +68,31 @@ abstract final class ServicioRanking {
       'registrar_record_diverkoru',
       params: {'p_juego': juego.clave, 'p_puntos': puntos},
     );
+  }
+
+  /// Partida terminada: el servidor guarda el récord y paga estrellas (con
+  /// tope diario). Devuelve lo que respondió, o null si no hubo conexión o
+  /// la marca no fue aceptada.
+  static Future<ResultadoPartida?> registrarPartida(
+    JuegoDiverKoru juego,
+    int valor,
+  ) async {
+    if (valor <= 0) return null;
+    try {
+      final r = await _db.rpc(
+        'registrar_partida',
+        params: {'p_juego': juego.clave, 'p_valor': valor},
+      );
+      final m = Map<String, dynamic>.from(r as Map);
+      return ResultadoPartida(
+        ganadas: (m['ganadas'] as num?)?.toInt() ?? 0,
+        topeAlcanzado: m['tope_alcanzado'] == true,
+        economia: m,
+      );
+    } catch (e) {
+      debugPrint('No se pudo registrar la partida: $e');
+      return null;
+    }
   }
 
   /// Los mejores estudiantes del juego, más tu puesto si no estás entre
