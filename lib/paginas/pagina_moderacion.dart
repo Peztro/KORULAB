@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../modelos/modelos_discusion.dart' show openPublicProfile;
 import '../servicios/servicio_seguridad.dart';
+import '../servicios/servicio_institucion.dart';
 import '../tema/tema_korulab.dart';
 import '../widgets/boton_inicio.dart';
 import '../widgets/ui_koru.dart';
@@ -325,7 +326,9 @@ class _TarjetaReporte extends StatelessWidget {
             ],
             const SizedBox(height: 4),
             Text(
-              'Reportado por ${r.reportante}',
+              ServicioInstitucion.esSuperadmin && r.colegio != null
+                  ? 'Reportado por ${r.reportante} · ${r.colegio}'
+                  : 'Reportado por ${r.reportante}',
               style: theme.textTheme.labelSmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),

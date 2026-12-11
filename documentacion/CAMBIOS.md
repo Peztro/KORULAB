@@ -14,6 +14,70 @@
   Ajustes y Cerrar sesión.
 - "Panel de cursos" pasó a llamarse **Avance por unidad**, para no
   confundirlo con los cursos (grupos) del colegio.
+- **Cuentas y roles** ordenada: Administradores, Profes (con sus cursos) y
+  Estudiantes plegados por curso, más "Sin curso". Tiene buscador. El
+  superadmin elige el colegio arriba (antes veía todos mezclados).
+
+### Guía de Koru una sola vez por cuenta
+- La guía de bienvenida de Koru ya no vuelve a salir al reinstalar la app o
+  al entrar desde otro teléfono: queda guardada en la cuenta
+  (`profiles.guia_koru_vista_en`, función `marcar_guia_koru()`). Las cuentas
+  que ya existían cuentan como vistas. Se puede repetir desde Ajustes.
+- Migración `20261218000000_guia_koru_por_cuenta.sql`.
+
+### Fecha de nacimiento, género y Korublog del equipo KORULAB
+- **Registro**: toda cuenta nueva (estudiante, profe o coordinador) elige su
+  **fecha de nacimiento** y su **género**. La edad se calcula sola y se pone
+  al día en cada cumpleaños.
+- **Perfil**: la fecha y la edad ya no se pueden cambiar (se ven con un
+  candado). Las cuentas de antes, sin fecha, la eligen una vez desde el
+  perfil. El coordinador del colegio o el equipo KORULAB pueden corregirla
+  en la base. El género se cambia cuando se quiera.
+- Las cuentas del equipo KORULAB no tienen *Sobre mí* ni objetivo de
+  aprendizaje: no son cuentas sociales.
+- **Korublog**: el equipo KORULAB tiene la pestaña Korublog con un selector
+  de colegio.
+- **Bienvenida**: la publicación fijada de koruadm se copia en el Korublog de
+  cada colegio, también en los que se creen después. Cada colegio tiene su
+  propia conversación.
+- Migración `20261217000000_nacimiento_y_korublog_korulab.sql` y 16 pruebas
+  pgTAP (`supabase/tests/nacimiento_y_korublog.test.sql`).
+
+### Cursos: selector, tareas, PQRS y ranking
+- **Estudiante**: si está en varios cursos, lo primero al entrar es elegir
+  en cuál trabaja (y desde ahí se une a otro curso con su código). En Inicio
+  una franja muestra el curso y permite cambiarlo. Con un solo curso entra
+  directo.
+- **Tareas por curso**: el profe asigna una unidad o una lección (Ruta Eko o
+  Ekonsejos) a uno o **varios cursos a la vez**, solo de los suyos (el
+  coordinador, a cualquiera del colegio). Al publicar una unidad la app
+  ofrece asignarla. El estudiante ve las tareas de su curso actual y el
+  aviso push llega solo a ese curso.
+- **Avance por unidad** se elige por curso.
+- **PQRS por escalas**: la del estudiante llega a los profes de su curso,
+  que la responden o la escalan al equipo KORULAB con una nota. El equipo
+  ve quién la envió, quién la escaló, el colegio y el curso. Las de profes y
+  coordinadores van directo a KORULAB; los coordinadores ya no las revisan.
+- **DiverKoru**: cada juego tiene ranking del curso y del colegio (selector
+  *Mi curso / Colegio*).
+- Migración `20261216000000_cursos_tareas_pqrs.sql` y 22 pruebas pgTAP
+  (`supabase/tests/cursos_tareas_pqrs.test.sql`).
+
+### Equipo KORULAB sin colegio
+- `koruadm` y `korucol` ya no son de "Cuentas testers": no pertenecen a
+  ningún colegio y entran sin código.
+- Tienen dos pestañas: **Consola** (*Colegios*: Colegios y cursos, Cuentas
+  y roles; *Comunicación*: Publicar aviso eligiendo el colegio, Moderación
+  y PQRS de todos los colegios, cada uno con el nombre del colegio) y
+  **Korublog**, donde eligen el colegio y publican, responden, fijan y
+  moderan como un coordinador.
+- Funciona aunque su rol sea "estudiante" (korucol).
+- En Cuentas y roles van aparte, en *Equipo KORULAB*.
+- Nadie sin colegio puede crear contenido (antes quedaba invisible).
+- `reset-student-password`: un admin o profe solo restablece contraseñas de
+  su colegio (antes podía en cualquiera); el equipo KORULAB, en todos.
+- Migración `20261215000000_superadmin_sin_colegio.sql` y 16 pruebas pgTAP
+  (`supabase/tests/superadmin_sin_colegio.test.sql`).
 
 ## 12 de diciembre de 2026
 

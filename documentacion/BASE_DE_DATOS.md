@@ -141,8 +141,23 @@ espacio aislado. Todo lo que existía quedó en la institución 1.
   la tabla `configuracion`, que se eliminó).
 - `profiles.institucion_id`: a qué colegio pertenece la cuenta. `null` = aún
   no ha entrado con un código; la app le pide el código del grupo.
-- `profiles.superadmin`: la cuenta de KORULAB (`koruadm`). Ve los perfiles y
-  las PQRS de todas las instituciones y puede crear instituciones.
+- `profiles.superadmin`: el equipo KORULAB (`koruadm`, `korucol`). **No
+  pertenece a ningún colegio** (`institucion_id` null) y no se une a cursos.
+  Sea cual sea su rol (korucol es "estudiante"), actúa como administrador en
+  todos: perfiles, cuentas, PQRS y moderación de todos los colegios, y
+  publica avisos eligiendo el colegio
+  (`20261215000000_superadmin_sin_colegio.sql`). En el Korublog ve, publica,
+  fija y modera en el de cualquier colegio; su respuesta queda en el colegio
+  de la publicación (`20261217000000_nacimiento_y_korublog_korulab.sql`).
+- `profiles.fecha_nacimiento`: se pide al registrarse (metadato
+  `fecha_nacimiento`, igual que `gender`). El disparador `zz_edad_desde_fecha`
+  calcula `age` y `birth_year` (nadie los escribe a mano) y no deja que el
+  usuario cambie su fecha; solo la pone si no la tenía. Un administrador de
+  su colegio o el superadmin sí pueden cambiarla. `mi_edad_al_dia()` pone la
+  edad al día al entrar.
+- Bienvenida del Korublog: `_sembrar_korublog(colegio)` copia las
+  publicaciones fijadas de koruadm a un colegio. Lo llama
+  `crear_institucion`.
 - `grupos` (curso, con `codigo` de 8 caracteres) y `grupo_miembros`.
 - Ayudantes: `mi_institucion()`, `misma_institucion(uuid)`,
   `usuario_de_mi_institucion(text)`, `is_superadmin()`.
@@ -166,7 +181,9 @@ avisos generales y las tareas solo a los de esa institución.
 Las tablas con contenido (`discussion_spaces`, `discussion_replies`,
 `messages`, `support_requests`, `teacher_courses`, `teacher_lessons`,
 `tareas`) tienen `institucion_id`; el disparador `_poner_institucion` lo
-llena con la de quien crea la fila y no deja cambiarlo.
+llena con la de quien crea la fila y no deja cambiarlo. El superadmin es el
+único que manda la suya (el colegio del aviso). Sin colegio no se puede crear
+contenido: la fila se rechaza.
 
 **Quién hace qué** (`20261214000000_panel_korulab.sql`):
 
@@ -175,6 +192,24 @@ llena con la de quien crea la fila y no deja cambiarlo.
 | Superadmin (KORULAB) | Sí | De cualquier colegio | Sí |
 | Administrador del colegio | No | De su colegio | No |
 | Profe | No | No (ve los cursos y sus códigos) | No |
+
+**Cursos en el día a día** (`20261216000000_cursos_tareas_pqrs.sql`):
+
+- `tareas.grupo_id` (curso) y `tareas.leccion_id`: una tarea pide una unidad
+  (`curso_id`) o una lección (`leccion_id`), nunca las dos. El estudiante ve
+  las de sus cursos (y las antiguas sin curso). El profe asigna solo a sus
+  cursos; el administrador, a cualquiera del colegio
+  (`puedo_supervisar_grupo`).
+- `avance_curso(referencias, grupo)` y `resumen_respuestas(referencias,
+  grupo)` filtran por curso.
+- PQRS: `support_requests.grupo_id`, `nivel` (`profe` o `korulab`),
+  `escalada_por`, `escalada_en`, `nota_escalado`. El disparador
+  `_pqrs_nivel` decide el nivel al crearla: la de un estudiante con curso
+  que tiene profes va a `profe`; todas las demás, a `korulab`.
+  `escalar_pqrs(id, nota)` la sube; `pqrs_bandeja()` devuelve lo que me
+  toca atender con autor, rol, colegio, curso y quién la escaló.
+  `update_support_request_status` solo deja actuar a quien la atiende. Los
+  coordinadores ya no reciben PQRS.
 
 Funciones: `administra_institucion(id)`, `crear_institucion(nombre)` (crea
 también el curso "Coordinación" y devuelve su código),

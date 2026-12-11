@@ -7,7 +7,8 @@ cuentas con rol de profe. Está ordenada en tres bloques:
   Perfiles de estudiantes.
 - **Contenido**: *Crear contenido* (unidad o lección de Ruta Eko, o un
   Ekonsejo).
-- **Convivencia**: Moderación, con el número de reportes por revisar.
+- **Convivencia**: Moderación, con el número de reportes por revisar, y
+  **PQRS de mis cursos** (ver la sección 5).
 
 El menú lateral (tu foto, arriba a la izquierda) queda para lo tuyo:
 mensajes, ayuda, ajustes y cerrar sesión.
@@ -61,22 +62,24 @@ las verás escritas y puedes cambiarlas.
 
 ## 2. Asignar una tarea
 
-1. **Panel → Tareas → Nueva tarea**.
-2. Elige la **unidad**. El título se propone solo y puedes cambiarlo.
-3. Agrega **instrucciones** si quieres y elige la **fecha límite**.
-4. **Guardar tarea**: todos los estudiantes la ven en Inicio y reciben una
-   notificación.
+1. **Panel → Tareas → Nueva tarea**. También puedes hacerlo justo después
+   de publicar una unidad: la app te pregunta si quieres asignarla.
+2. Elige si es una **unidad** de Ruta Eko o una **lección** (de Ruta Eko o
+   de Ekonsejos). El título se propone solo y puedes cambiarlo.
+3. Marca uno o **varios cursos**: cada curso recibe su propia tarea. Solo
+   aparecen los cursos en los que estás.
+4. Agrega **instrucciones** si quieres y elige la **fecha límite**.
+5. **Guardar tarea**: los estudiantes de esos cursos la ven en Inicio y
+   reciben una notificación.
 
 La tarea queda **hecha** cuando el estudiante termina todas las actividades
-de la unidad. Para editarla o borrarla, usa el menú **⋮** de la tarea.
-
-> Por ahora las tareas llegan a **todos** los estudiantes de tu colegio.
-> Más adelante se podrán asignar a un grupo.
+de la unidad, o la lección. Para editarla o borrarla, usa el menú **⋮** de
+la tarea.
 
 ## 3. Ver el avance (panel)
 
-Toca una tarea en **Tareas**, o entra a **Panel → Avance por unidad** y elige
-una unidad.
+Toca una tarea en **Tareas** (verás solo a los estudiantes de ese curso), o
+entra a **Panel → Avance por unidad**, elige el **curso** y luego la unidad.
 
 - **Pestaña Estudiantes**: la barra de avance de cada estudiante, su última
   actividad y su estado. Los atrasados aparecen primero.
@@ -93,7 +96,22 @@ una unidad.
 Las respuestas por pregunta se empezaron a registrar con esta versión de la
 app. Las preguntas respondidas antes no aparecen en el panel.
 
-## 4. Otras herramientas
+## 4. PQRS de tus cursos
+
+Cuando un estudiante envía una PQRS, llega primero a los profes del curso en
+el que está. En **Panel → PQRS de mis cursos** decides:
+
+- **Responderla tú**: cambia el estado a *En revisión* o *Resuelta* (con la
+  respuesta que recibirá el estudiante).
+- **Escalarla al equipo KORULAB** si no te corresponde (un problema de la
+  app, por ejemplo). Escribe por qué; el equipo verá la PQRS, el estudiante,
+  tu nombre, el colegio y el curso. Tú la sigues viendo, pero ya no la
+  atiendes.
+
+Tus propias PQRS (desde el menú lateral, *Ayuda y PQRS*) van directo al
+equipo KORULAB.
+
+## 5. Otras herramientas
 
 - **Agregar lección a Ruta Eko**: una lección suelta de texto en el
   sendero.

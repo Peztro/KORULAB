@@ -5,8 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show StorageException;
 
+import 'modelos/datos_personales.dart';
 import 'modelos/imagen_perfil.dart';
 import 'servicio_bd.dart';
+import 'servicios/servicio_institucion.dart';
 import 'servicios/sesion_actual.dart';
 import 'servicios/servicio_privacidad.dart';
 import 'tema/tema_korulab.dart';
@@ -30,8 +32,12 @@ class _ProfilePageState extends State<ProfilePage> {
   final _formKey = GlobalKey<FormState>();
   final _displayNameController = TextEditingController();
   final _usernameController = TextEditingController();
-  final _ageController = TextEditingController();
-  final _birthYearController = TextEditingController();
+
+  /// Guardada en la base: no se cambia desde aquí.
+  DateTime? _nacimiento;
+
+  /// Fecha nueva para una cuenta que no la tenía (se guarda una vez).
+  DateTime? _nacimientoNuevo;
   final _locationController = TextEditingController();
   final _occupationController = TextEditingController();
   final _bioController = TextEditingController();
@@ -66,8 +72,8 @@ class _ProfilePageState extends State<ProfilePage> {
           profile.username.isEmpty ? _activeUsername : profile.username,
         );
         _displayNameController.text = profile.displayName;
-        _ageController.text = profile.age?.toString() ?? '';
-        _birthYearController.text = profile.birthYear?.toString() ?? '';
+        _nacimiento = profile.fechaNacimiento;
+        _nacimientoNuevo = null;
         _locationController.text = profile.location;
         _occupationController.text = profile.occupation;
         _bioController.text = profile.bio;
@@ -191,8 +197,7 @@ class _ProfilePageState extends State<ProfilePage> {
         username: currentUsername,
         newUsername: newUsername,
         displayName: _displayNameController.text.trim(),
-        age: int.tryParse(_ageController.text),
-        birthYear: int.tryParse(_birthYearController.text),
+        fechaNacimiento: _nacimiento == null ? _nacimientoNuevo : null,
         location: _locationController.text.trim(),
         occupation: _occupationController.text.trim(),
         bio: _bioController.text.trim(),
@@ -254,13 +259,49 @@ class _ProfilePageState extends State<ProfilePage> {
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  String? _validateYear(String? value) {
-    if (value == null || value.trim().isEmpty) return null;
-    final year = int.tryParse(value);
-    if (year == null || year < 1900 || year > DateTime.now().year) {
-      return 'Introduce un año válido';
+  /// Solo para cuentas de antes, que no tienen la fecha: se elige una vez.
+  Future<void> _elegirNacimiento() async {
+    final fecha = await elegirFechaNacimiento(
+      context,
+      inicial: _nacimientoNuevo,
+    );
+    if (fecha == null || !mounted) return;
+    if (!edadValida(fecha)) {
+      _showMessage('Revisa tu fecha de nacimiento.');
+      return;
     }
-    return null;
+    setState(() => _nacimientoNuevo = fecha);
+  }
+
+  Widget _fechaNacimiento(ThemeData theme) {
+    final guardada = _nacimiento;
+    final fecha = guardada ?? _nacimientoNuevo;
+    final ayuda = guardada != null
+        ? 'Tu edad se calcula sola. Si la fecha está mal, pídele a tu '
+              'coordinador que la corrija.'
+        : fecha == null
+        ? 'Elígela una vez: después no se puede cambiar.'
+        : 'Se guarda con el perfil y después no se puede cambiar.';
+    return InkWell(
+      onTap: guardada == null && !_isSaving ? _elegirNacimiento : null,
+      borderRadius: BorderRadius.circular(12),
+      child: InputDecorator(
+        decoration: InputDecoration(
+          labelText: 'Fecha de nacimiento',
+          helperText: ayuda,
+          helperMaxLines: 2,
+          prefixIcon: const Icon(Icons.cake_outlined),
+          suffixIcon: guardada != null
+              ? const Icon(Icons.lock_outline_rounded)
+              : const Icon(Icons.edit_calendar_outlined),
+        ),
+        child: Text(
+          fecha == null
+              ? 'Elegir fecha'
+              : '${fechaLarga(fecha)} · ${edadEn(fecha)} años',
+        ),
+      ),
+    );
   }
 
   Widget _textField({
@@ -292,8 +333,6 @@ class _ProfilePageState extends State<ProfilePage> {
   void dispose() {
     _displayNameController.dispose();
     _usernameController.dispose();
-    _ageController.dispose();
-    _birthYearController.dispose();
     _locationController.dispose();
     _occupationController.dispose();
     _bioController.dispose();
@@ -601,40 +640,7 @@ class _ProfilePageState extends State<ProfilePage> {
                           title: 'Sobre ti',
                           icon: Icons.person_rounded,
                           children: [
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(
-                                  child: _textField(
-                                    controller: _ageController,
-                                    label: 'Edad',
-                                    icon: Icons.cake_outlined,
-                                    keyboardType: TextInputType.number,
-                                    validator: (value) {
-                                      if (value == null ||
-                                          value.trim().isEmpty) {
-                                        return null;
-                                      }
-                                      final age = int.tryParse(value);
-                                      if (age == null || age < 1 || age > 120) {
-                                        return 'Edad no válida';
-                                      }
-                                      return null;
-                                    },
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: _textField(
-                                    controller: _birthYearController,
-                                    label: 'Año de nacimiento',
-                                    icon: Icons.calendar_today_outlined,
-                                    keyboardType: TextInputType.number,
-                                    validator: _validateYear,
-                                  ),
-                                ),
-                              ],
-                            ),
+                            _fechaNacimiento(theme),
                             const SizedBox(height: 16),
                             _textField(
                               controller: _locationController,
@@ -652,27 +658,17 @@ class _ProfilePageState extends State<ProfilePage> {
                             const SizedBox(height: 12),
                             DropdownButtonFormField<String>(
                               initialValue: _gender,
+                              isExpanded: true,
                               decoration: const InputDecoration(
-                                labelText: 'Sexo',
+                                labelText: 'Género',
                                 prefixIcon: Icon(Icons.wc_outlined),
                               ),
-                              items: const [
-                                DropdownMenuItem(
-                                  value: 'male',
-                                  child: Text('Masculino'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'female',
-                                  child: Text('Femenino'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'non_binary',
-                                  child: Text('No binario'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'unspecified',
-                                  child: Text('Prefiero no especificar'),
-                                ),
+                              items: [
+                                for (final e in opcionesGenero.entries)
+                                  DropdownMenuItem(
+                                    value: e.key,
+                                    child: Text(e.value),
+                                  ),
                               ],
                               onChanged: (value) =>
                                   setState(() => _gender = value),
@@ -680,29 +676,32 @@ class _ProfilePageState extends State<ProfilePage> {
                             const SizedBox(height: 16),
                           ],
                         ),
-                        const SizedBox(height: 12),
-                        _section(
-                          theme,
-                          title: 'Tu aprendizaje',
-                          icon: Icons.eco_rounded,
-                          children: [
-                            _textField(
-                              controller: _learningGoalController,
-                              label: 'Mi objetivo de aprendizaje',
-                              icon: Icons.flag_outlined,
-                              maxLength: 120,
-                            ),
-                            const SizedBox(height: 12),
-                            _textField(
-                              controller: _bioController,
-                              label: 'Sobre mí',
-                              icon: Icons.notes_rounded,
-                              hint: 'Cuéntanos un poco sobre ti',
-                              maxLines: 4,
-                              maxLength: 400,
-                            ),
-                          ],
-                        ),
+                        // El equipo KORULAB no es una cuenta social.
+                        if (!ServicioInstitucion.esSuperadmin) ...[
+                          const SizedBox(height: 12),
+                          _section(
+                            theme,
+                            title: 'Tu aprendizaje',
+                            icon: Icons.eco_rounded,
+                            children: [
+                              _textField(
+                                controller: _learningGoalController,
+                                label: 'Mi objetivo de aprendizaje',
+                                icon: Icons.flag_outlined,
+                                maxLength: 120,
+                              ),
+                              const SizedBox(height: 12),
+                              _textField(
+                                controller: _bioController,
+                                label: 'Sobre mí',
+                                icon: Icons.notes_rounded,
+                                hint: 'Cuéntanos un poco sobre ti',
+                                maxLines: 4,
+                                maxLength: 400,
+                              ),
+                            ],
+                          ),
+                        ],
                       ],
                     ),
                   ),

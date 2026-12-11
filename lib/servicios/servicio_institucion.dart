@@ -1,5 +1,8 @@
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../modelos/cuentas_por_colegio.dart';
 
 /// Un grupo (curso) de la institución.
 class Grupo {
@@ -105,6 +108,10 @@ class ServicioInstitucion {
   static bool _superadmin = false;
   static bool get esSuperadmin => _superadmin;
 
+  /// Id de la institución de la sesión actual.
+  static int? _id;
+  static int? get id => _id;
+
   /// Carga la institución de la sesión. Devuelve false si la cuenta aún no
   /// pertenece a ninguna (tiene que unirse con un código).
   static Future<bool> cargar() async {
@@ -112,16 +119,20 @@ class ServicioInstitucion {
     if (datos == null) {
       nombre.value = null;
       _superadmin = false;
+      _id = null;
       return false;
     }
     final mapa = Map<String, dynamic>.from(datos as Map);
     nombre.value = mapa['nombre'] as String?;
+    _id = (mapa['id'] as num?)?.toInt();
     _superadmin = mapa['superadmin'] == true;
     return true;
   }
 
   static void limpiar() {
     nombre.value = null;
+    cursoActual.value = null;
+    _id = null;
     _superadmin = false;
   }
 
@@ -158,6 +169,43 @@ class ServicioInstitucion {
     } on PostgrestException catch (e) {
       throw StateError(e.message);
     }
+  }
+
+  // ── Curso actual del estudiante ──
+  // Un estudiante puede estar en varios cursos: al entrar elige en cuál
+  // trabaja. De eso dependen sus tareas, el ranking del curso y a qué profe
+  // llegan sus PQRS. Se recuerda en el teléfono.
+
+  /// Curso en el que está trabajando el estudiante (null si no tiene).
+  static final cursoActual = ValueNotifier<Grupo?>(null);
+
+  static String _claveCurso(String username) => 'curso_actual_$username';
+
+  /// Los cursos activos de los que soy miembro.
+  static Future<List<Grupo>> misCursos() async => [
+    for (final g in await misGrupos())
+      if (g.soyMiembro && g.activo) g,
+  ];
+
+  static Future<void> elegirCurso(String username, Grupo curso) async {
+    cursoActual.value = curso;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_claveCurso(username), curso.id);
+  }
+
+  /// Pone como actual el curso guardado si sigue en [cursos]. Si no hay
+  /// guardado y solo tiene uno, ese. Devuelve false si tiene que elegir.
+  static Future<bool> recuperarCurso(
+    String username,
+    List<Grupo> cursos,
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+    final guardado = prefs.getInt(_claveCurso(username));
+    final curso =
+        cursos.where((c) => c.id == guardado).firstOrNull ??
+        (cursos.length == 1 ? cursos.single : null);
+    cursoActual.value = curso;
+    return curso != null || cursos.isEmpty;
   }
 
   /// Cursos de mi colegio o, para el superadmin, de [institucion].
@@ -298,5 +346,48 @@ class ServicioInstitucion {
     } on PostgrestException catch (e) {
       throw StateError(e.message);
     }
+  }
+
+  /// Colegios, cursos y quién está en cada curso, para ordenar la lista de
+  /// cuentas. Lo que se ve lo decide la base de datos: un admin recibe solo
+  /// lo de su colegio y un superadmin, lo de todos.
+  static Future<
+    ({
+      Map<int, String> colegios,
+      List<CursoBasico> cursos,
+      Map<String, Set<int>> cursosPorUsuario,
+    })
+  >
+  mapaDeCursos() async {
+    final colegios = await _db.from('instituciones').select('id, nombre');
+    final cursos = await _db
+        .from('grupos')
+        .select('id, nombre, institucion_id')
+        .eq('activo', true)
+        .order('nombre');
+    final miembros = await _db
+        .from('grupo_miembros')
+        .select('grupo_id, user_id');
+    final cursosPorUsuario = <String, Set<int>>{};
+    for (final fila in miembros as List) {
+      cursosPorUsuario
+          .putIfAbsent(fila['user_id'] as String, () => <int>{})
+          .add((fila['grupo_id'] as num).toInt());
+    }
+    return (
+      colegios: {
+        for (final fila in colegios as List)
+          (fila['id'] as num).toInt(): fila['nombre'] as String,
+      },
+      cursos: [
+        for (final fila in cursos as List)
+          CursoBasico(
+            id: (fila['id'] as num).toInt(),
+            nombre: fila['nombre'] as String,
+            colegio: (fila['institucion_id'] as num).toInt(),
+          ),
+      ],
+      cursosPorUsuario: cursosPorUsuario,
+    );
   }
 }

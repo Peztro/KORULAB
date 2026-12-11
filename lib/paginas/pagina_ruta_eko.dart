@@ -279,7 +279,7 @@ class _RutaEkoPageState extends State<RutaEkoPage> {
                 ? () => Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (_) => _TeacherLessonPage(lesson: lesson),
+                      builder: (_) => TeacherLessonPage(lesson: lesson),
                     ),
                   )
                 : locked,
@@ -499,10 +499,10 @@ class TeacherLessonMenu extends StatelessWidget {
   }
 }
 
-class _TeacherLessonPage extends StatelessWidget {
+class TeacherLessonPage extends StatelessWidget {
   final Map<String, dynamic> lesson;
 
-  const _TeacherLessonPage({required this.lesson});
+  const TeacherLessonPage({super.key, required this.lesson});
 
   @override
   Widget build(BuildContext context) {

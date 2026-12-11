@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../servicio_bd.dart';
+import '../servicios/servicio_institucion.dart';
 import '../servicios/servicio_tareas.dart';
 import '../tema/tema_korulab.dart';
 import '../widgets/boton_inicio.dart';
 import '../widgets/ui_koru.dart';
 import 'pagina_curso.dart';
 import 'pagina_panel_curso.dart';
+import 'pagina_ruta_eko.dart' show TeacherLessonPage;
 
 const _meses = [
   'ene',
@@ -61,11 +63,21 @@ class _TarjetaTareasState extends State<TarjetaTareas> {
   void initState() {
     super.initState();
     unawaited(_cargar());
+    // Al cambiar de curso cambian sus tareas.
+    ServicioInstitucion.cursoActual.addListener(_cargar);
+  }
+
+  @override
+  void dispose() {
+    ServicioInstitucion.cursoActual.removeListener(_cargar);
+    super.dispose();
   }
 
   Future<void> _cargar() async {
     try {
-      final tareas = await ServicioTareas.listarConCursos();
+      final tareas = await ServicioTareas.listarConCursos(
+        grupo: ServicioInstitucion.cursoActual.value?.id,
+      );
       if (mounted) setState(() => _tareas = tareas);
     } catch (_) {
       // Sin conexión o sin la migración: la tarjeta no aparece.
@@ -76,7 +88,7 @@ class _TarjetaTareasState extends State<TarjetaTareas> {
   Widget build(BuildContext context) {
     final pendientes = [
       for (final t in _tareas)
-        if (!t.completa && t.curso != null && t.tarea.diasRestantes() >= -7) t,
+        if (!t.completa && t.existe && t.tarea.diasRestantes() >= -7) t,
     ];
     if (pendientes.isEmpty) return const SizedBox.shrink();
     final proxima = pendientes.first.tarea;
@@ -115,18 +127,25 @@ class PaginaTareas extends StatefulWidget {
 }
 
 class _PaginaTareasState extends State<PaginaTareas> {
-  late Future<List<TareaConCurso>> _futuro = ServicioTareas.listarConCursos();
+  late Future<List<TareaConCurso>> _futuro = _cargar();
+
+  Future<List<TareaConCurso>> _cargar() => ServicioTareas.listarConCursos(
+    grupo: ServicioInstitucion.cursoActual.value?.id,
+  );
 
   Future<void> _recargar() async {
-    setState(() => _futuro = ServicioTareas.listarConCursos());
+    setState(() => _futuro = _cargar());
     await _futuro;
   }
 
   @override
   Widget build(BuildContext context) {
+    final curso = ServicioInstitucion.cursoActual.value;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Mis tareas'),
+        title: Text(
+          curso == null ? 'Mis tareas' : 'Mis tareas · ${curso.nombre}',
+        ),
         actions: const [BotonInicio()],
       ),
       body: FutureBuilder<List<TareaConCurso>>(
@@ -143,7 +162,7 @@ class _PaginaTareasState extends State<PaginaTareas> {
           }
           final tareas = [
             for (final t in snap.data ?? const <TareaConCurso>[])
-              if (t.curso != null) t,
+              if (t.existe) t,
           ];
           if (tareas.isEmpty) {
             return const _Mensaje(
@@ -242,7 +261,7 @@ class _TarjetaTarea extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              'Unidad: ${item.curso!.title}',
+              '${item.tipo}: ${item.nombre}',
               style: theme.textTheme.bodyMedium,
             ),
             if (t.instrucciones.isNotEmpty) ...[
@@ -283,14 +302,17 @@ class _TarjetaTarea extends StatelessWidget {
                   onPressed: () async {
                     await Navigator.of(context).push(
                       MaterialPageRoute(
-                        builder: (_) =>
-                            CoursePage(course: item.curso!, courseIndex: -1),
+                        builder: (_) => item.esLeccion
+                            ? TeacherLessonPage(lesson: item.leccion!)
+                            : CoursePage(course: item.curso!, courseIndex: -1),
                       ),
                     );
                     await onVolver();
                   },
                   icon: const Icon(Icons.play_arrow_rounded),
-                  label: const Text('Ir a la unidad'),
+                  label: Text(
+                    item.esLeccion ? 'Ir a la lección' : 'Ir a la unidad',
+                  ),
                 ),
               ),
             ],
@@ -349,12 +371,19 @@ class _PaginaGestionTareasState extends State<PaginaGestionTareas> {
   late Future<List<TareaConCurso>> _futuro = ServicioTareas.listarConCursos();
   bool _esAdmin = false;
 
+  /// Nombre de cada curso, para mostrar a cuál va cada tarea.
+  Map<int, String> _cursos = const {};
+
   @override
   void initState() {
     super.initState();
     DBService.isAdmin(widget.username).then((v) {
       if (mounted) setState(() => _esAdmin = v);
     });
+    ServicioInstitucion.misGrupos().then((g) {
+      if (!mounted) return;
+      setState(() => _cursos = {for (final c in g) c.id: c.nombre});
+    }, onError: (_) {});
   }
 
   Future<void> _recargar() async {
@@ -436,8 +465,8 @@ class _PaginaGestionTareasState extends State<PaginaGestionTareas> {
             return const _Mensaje(
               texto:
                   'Aún no has asignado tareas. Toca "Nueva tarea" para '
-                  'pedir a tus estudiantes que terminen una unidad antes '
-                  'de una fecha.',
+                  'pedir a uno o varios de tus cursos que terminen una '
+                  'unidad o una lección antes de una fecha.',
             );
           }
           return RefreshIndicator(
@@ -452,16 +481,21 @@ class _PaginaGestionTareasState extends State<PaginaGestionTareas> {
                       leading: const Icon(Icons.assignment_rounded),
                       title: Text(item.tarea.titulo),
                       subtitle: Text(
-                        '${item.curso?.title ?? 'Unidad eliminada'}\n'
+                        '${_cursos[item.tarea.grupoId] ?? (item.tarea.grupoId == null ? 'Todo el colegio' : 'Curso')}'
+                        ' · ${item.tipo}: ${item.nombre}\n'
                         'Entrega: ${fechaCorta(item.tarea.fechaLimite)}',
                       ),
                       isThreeLine: true,
-                      onTap: item.curso == null
+                      onTap: !item.existe
                           ? null
                           : () => Navigator.of(context).push(
                               MaterialPageRoute(
                                 builder: (_) => PanelCurso(
-                                  curso: item.curso!,
+                                  titulo: item.nombre,
+                                  referencias: item.referencias,
+                                  etiqueta: item.tipo,
+                                  grupoId: item.tarea.grupoId,
+                                  nombreGrupo: _cursos[item.tarea.grupoId],
                                   fechaLimite: item.tarea.fechaLimite,
                                   tituloTarea: item.tarea.titulo,
                                 ),
@@ -491,12 +525,21 @@ class _PaginaGestionTareasState extends State<PaginaGestionTareas> {
   }
 }
 
-/// Crear o editar una tarea.
+/// Crear o editar una tarea. Al crearla se puede mandar a varios cursos a
+/// la vez (queda una tarea por curso).
 class EditorTarea extends StatefulWidget {
-  const EditorTarea({super.key, required this.username, this.tarea});
+  const EditorTarea({
+    super.key,
+    required this.username,
+    this.tarea,
+    this.unidadInicial,
+  });
 
   final String username;
   final Tarea? tarea;
+
+  /// Unidad ya elegida (al asignar una unidad recién publicada).
+  final int? unidadInicial;
 
   @override
   State<EditorTarea> createState() => _EditorTareaState();
@@ -509,16 +552,47 @@ class _EditorTareaState extends State<EditorTarea> {
   );
   late DateTime _fecha =
       widget.tarea?.fechaLimite ?? DateTime.now().add(const Duration(days: 7));
-  late int? _cursoId = widget.tarea?.cursoId;
-  List<Map<String, dynamic>> _cursos = const [];
+  late bool _esLeccion = widget.tarea?.leccionId != null;
+  late int? _cursoId = widget.tarea?.cursoId ?? widget.unidadInicial;
+  late int? _leccionId = widget.tarea?.leccionId;
+  List<Map<String, dynamic>> _unidades = const [];
+  List<Map<String, dynamic>> _lecciones = const [];
+  List<Grupo> _grupos = const [];
+  final Set<int> _elegidos = {};
   bool _guardando = false;
+
+  bool get _editando => widget.tarea != null;
 
   @override
   void initState() {
     super.initState();
     DBService.getTeacherCourses().then((c) {
-      if (mounted) setState(() => _cursos = c);
-    });
+      if (!mounted) return;
+      setState(() {
+        _unidades = c;
+        _sugerirTitulo();
+      });
+    }, onError: (_) {});
+    DBService.getTeacherLessons().then((l) {
+      if (mounted) setState(() => _lecciones = l);
+    }, onError: (_) {});
+    _cargarGrupos();
+  }
+
+  Future<void> _cargarGrupos() async {
+    try {
+      final esAdmin = await DBService.isAdmin(widget.username);
+      final grupos = [
+        for (final g in await ServicioInstitucion.misGrupos())
+          if (g.activo && (esAdmin || g.soyMiembro)) g,
+      ];
+      if (!mounted) return;
+      setState(() {
+        _grupos = grupos;
+        // Con un solo curso, ya queda marcado.
+        if (grupos.length == 1) _elegidos.add(grupos.single.id);
+      });
+    } catch (_) {}
   }
 
   @override
@@ -526,6 +600,14 @@ class _EditorTareaState extends State<EditorTarea> {
     _titulo.dispose();
     _instrucciones.dispose();
     super.dispose();
+  }
+
+  void _sugerirTitulo() {
+    if (_titulo.text.trim().isNotEmpty) return;
+    final lista = _esLeccion ? _lecciones : _unidades;
+    final id = _esLeccion ? _leccionId : _cursoId;
+    final fila = lista.where((f) => f['id'] == id).firstOrNull;
+    if (fila != null) _titulo.text = 'Terminar "${fila['title']}"';
   }
 
   Future<void> _elegirFecha() async {
@@ -542,16 +624,18 @@ class _EditorTareaState extends State<EditorTarea> {
 
   Future<void> _guardar() async {
     final messenger = ScaffoldMessenger.of(context);
-    if (_cursoId == null) {
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Elige la unidad de la tarea.')),
-      );
+    void aviso(String texto) =>
+        messenger.showSnackBar(SnackBar(content: Text(texto)));
+    if ((_esLeccion ? _leccionId : _cursoId) == null) {
+      aviso(_esLeccion ? 'Elige la lección.' : 'Elige la unidad.');
+      return;
+    }
+    if (!_editando && _elegidos.isEmpty) {
+      aviso('Elige al menos un curso.');
       return;
     }
     if (_titulo.text.trim().isEmpty) {
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Escribe un título para la tarea.')),
-      );
+      aviso('Escribe un título para la tarea.');
       return;
     }
     setState(() => _guardando = true);
@@ -559,43 +643,86 @@ class _EditorTareaState extends State<EditorTarea> {
       await ServicioTareas.guardar(
         id: widget.tarea?.id,
         profesor: widget.username,
-        cursoId: _cursoId!,
+        cursoId: _esLeccion ? null : _cursoId,
+        leccionId: _esLeccion ? _leccionId : null,
+        grupos: _elegidos.toList(),
         titulo: _titulo.text,
         instrucciones: _instrucciones.text,
         fechaLimite: _fecha,
       );
-      if (mounted) Navigator.pop(context, true);
+      if (!mounted) return;
+      if (!_editando) {
+        aviso(
+          _elegidos.length == 1
+              ? 'Tarea asignada.'
+              : 'Tarea asignada a ${_elegidos.length} cursos.',
+        );
+      }
+      Navigator.pop(context, true);
     } catch (_) {
       if (!mounted) return;
       setState(() => _guardando = false);
-      messenger.showSnackBar(
-        const SnackBar(content: Text('No se pudo guardar la tarea.')),
-      );
+      aviso('No se pudo guardar la tarea.');
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final lista = _esLeccion ? _lecciones : _unidades;
+    final elegido = _esLeccion ? _leccionId : _cursoId;
+    final cursoDeLaTarea = _grupos
+        .where((g) => g.id == widget.tarea?.grupoId)
+        .firstOrNull;
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.tarea == null ? 'Nueva tarea' : 'Editar tarea'),
+        title: Text(_editando ? 'Editar tarea' : 'Nueva tarea'),
         actions: const [BotonInicio()],
       ),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(
+                value: false,
+                label: Text('Unidad'),
+                icon: Icon(Icons.route_rounded),
+              ),
+              ButtonSegment(
+                value: true,
+                label: Text('Lección'),
+                icon: Icon(Icons.menu_book_rounded),
+              ),
+            ],
+            selected: {_esLeccion},
+            onSelectionChanged: _guardando
+                ? null
+                : (v) => setState(() {
+                    _esLeccion = v.first;
+                    _sugerirTitulo();
+                  }),
+          ),
+          const SizedBox(height: 12),
           DropdownButtonFormField<int>(
-            initialValue: _cursos.any((c) => c['id'] == _cursoId)
-                ? _cursoId
-                : null,
+            key: ValueKey('contenido-$_esLeccion'),
+            initialValue: lista.any((c) => c['id'] == elegido) ? elegido : null,
             isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Unidad'),
+            decoration: InputDecoration(
+              labelText: _esLeccion
+                  ? 'Lección (Ruta Eko o Ekonsejos)'
+                  : 'Unidad de Ruta Eko',
+            ),
             items: [
-              for (final c in _cursos)
+              for (final c in lista)
                 DropdownMenuItem(
                   value: (c['id'] as num).toInt(),
                   child: Text(
-                    c['title'] as String? ?? 'Unidad',
+                    _esLeccion &&
+                            c['destination'] ==
+                                DBService.lessonDestinationKorucol
+                        ? '${c['title']} (Ekonsejos)'
+                        : c['title'] as String? ?? 'Sin título',
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -603,13 +730,60 @@ class _EditorTareaState extends State<EditorTarea> {
             onChanged: _guardando
                 ? null
                 : (v) => setState(() {
-                    _cursoId = v;
-                    if (_titulo.text.trim().isEmpty && v != null) {
-                      final c = _cursos.firstWhere((c) => c['id'] == v);
-                      _titulo.text = 'Terminar "${c['title']}"';
+                    if (_esLeccion) {
+                      _leccionId = v;
+                    } else {
+                      _cursoId = v;
                     }
+                    _sugerirTitulo();
                   }),
           ),
+          const SizedBox(height: 16),
+          if (_editando)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.groups_rounded),
+              title: const Text('Curso'),
+              subtitle: Text(
+                cursoDeLaTarea?.nombre ??
+                    (widget.tarea?.grupoId == null
+                        ? 'Todo el colegio'
+                        : 'Curso'),
+              ),
+            )
+          else ...[
+            Text('Cursos', style: theme.textTheme.titleSmall),
+            const SizedBox(height: 4),
+            Text(
+              'Marca uno o varios: cada curso recibe su tarea.',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            if (_grupos.isEmpty)
+              const Text(
+                'Aún no estás en ningún curso. Pídele al coordinador que te '
+                'agregue.',
+              )
+            else
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  for (final g in _grupos)
+                    FilterChip(
+                      label: Text(g.nombre),
+                      selected: _elegidos.contains(g.id),
+                      onSelected: _guardando
+                          ? null
+                          : (v) => setState(
+                              () => v
+                                  ? _elegidos.add(g.id)
+                                  : _elegidos.remove(g.id),
+                            ),
+                    ),
+                ],
+              ),
+          ],
           const SizedBox(height: 12),
           TextField(
             controller: _titulo,
@@ -638,16 +812,22 @@ class _EditorTareaState extends State<EditorTarea> {
           ),
           const SizedBox(height: 8),
           Text(
-            'Todos los estudiantes verán la tarea en Inicio y recibirán una '
-            'notificación. Se marca como hecha cuando terminan todas las '
-            'actividades de la unidad.',
-            style: Theme.of(context).textTheme.bodySmall,
+            'Los estudiantes de esos cursos la verán en Inicio y recibirán '
+            'una notificación. Se marca como hecha cuando terminan '
+            '${_esLeccion ? 'la lección' : 'todas las actividades de la unidad'}.',
+            style: theme.textTheme.bodySmall,
           ),
           const SizedBox(height: 20),
           FilledButton.icon(
             onPressed: _guardando ? null : _guardar,
             icon: const Icon(Icons.save_outlined),
-            label: Text(_guardando ? 'Guardando...' : 'Guardar tarea'),
+            label: Text(
+              _guardando
+                  ? 'Guardando...'
+                  : !_editando && _elegidos.length > 1
+                  ? 'Asignar a ${_elegidos.length} cursos'
+                  : 'Guardar tarea',
+            ),
           ),
         ],
       ),

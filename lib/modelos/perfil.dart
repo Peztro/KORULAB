@@ -28,6 +28,7 @@ class Perfil {
     this.email,
     this.age,
     this.birthYear,
+    this.fechaNacimiento,
     this.location = '',
     this.occupation = '',
     this.bio = '',
@@ -48,6 +49,7 @@ class Perfil {
       email: fila['email'] as String?,
       age: fila['age'] as int?,
       birthYear: fila['birth_year'] as int?,
+      fechaNacimiento: _fecha(fila['fecha_nacimiento']),
       location: _texto(fila['location']),
       occupation: _texto(fila['occupation']),
       bio: _texto(fila['bio']),
@@ -67,6 +69,9 @@ class Perfil {
   final String? email;
   final int? age;
   final int? birthYear;
+
+  /// La pone el estudiante al registrarse; la edad sale de ella.
+  final DateTime? fechaNacimiento;
   final String location;
   final String occupation;
   final String bio;

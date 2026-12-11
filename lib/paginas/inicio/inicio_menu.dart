@@ -44,7 +44,6 @@ extension _MenuInicio on _HomePageState {
 
   Widget _buildDrawer(ThemeData theme) {
     final koru = context.koru;
-    final isAdmin = _role == DBService.roleAdmin;
 
     Widget item({
       required IconData icon,
@@ -190,7 +189,9 @@ extension _MenuInicio on _HomePageState {
                                   borderRadius: BorderRadius.circular(999),
                                 ),
                                 child: Text(
-                                  DBService.roleLabel(_role),
+                                  ServicioInstitucion.esSuperadmin
+                                      ? 'Equipo KORULAB'
+                                      : DBService.roleLabel(_role),
                                   style: theme.textTheme.labelMedium?.copyWith(
                                     color: koru.textoHero,
                                     fontWeight: FontWeight.w800,
@@ -232,27 +233,17 @@ extension _MenuInicio on _HomePageState {
                     contador: _pendientesMensajes,
                     onTap: _openMessages,
                   ),
-                  if (!isAdmin)
+                  // El equipo KORULAB es quien las responde.
+                  if (!ServicioInstitucion.esSuperadmin)
                     item(
                       icon: Icons.support_agent_rounded,
                       color: koru.oro,
                       title: 'Ayuda y PQRS',
-                      subtitle: 'Escríbele al equipo de Korulab',
+                      subtitle: _role == DBService.roleStudent
+                          ? 'Llega a los profes de tu curso'
+                          : 'Escríbele al equipo KORULAB',
                       onTap: _openSupportPage,
                     ),
-                  // Profes y admins lo tienen en su panel; esto es por si
-                  // una cuenta del equipo KORULAB es de estudiante.
-                  if (ServicioInstitucion.esSuperadmin &&
-                      _role == DBService.roleStudent) ...[
-                    section('KORULAB'),
-                    item(
-                      icon: Icons.school_rounded,
-                      color: koru.agua,
-                      title: 'Panel KORULAB',
-                      subtitle: 'Colegios, cursos y administradores',
-                      onTap: _abrirPanelKorulab,
-                    ),
-                  ],
                   section('Cuenta'),
                   item(
                     icon: Icons.settings_rounded,

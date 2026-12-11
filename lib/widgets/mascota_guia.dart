@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../servicio_bd.dart';
+
 import '../tema/tema_korulab.dart';
 import 'koru_mascota.dart';
 
@@ -9,15 +11,23 @@ import 'koru_mascota.dart';
 class MascotaGuia {
   static String _key(String username) => 'mascota_intro_vista_$username';
 
+  /// La cuenta guarda en la base si ya la vio: reinstalar la app o entrar
+  /// en otro teléfono no la repite. El teléfono lo recuerda para no
+  /// preguntar cada vez.
   static Future<void> mostrarSiEsPrimeraVez(
     BuildContext context,
     String username,
   ) async {
     final prefs = await SharedPreferences.getInstance();
     if (prefs.getBool(_key(username)) ?? false) return;
-    if (!context.mounted) return;
+    final bool primeraVez;
+    try {
+      primeraVez = await DBService.marcarGuiaKoruVista();
+    } catch (_) {
+      return; // Sin conexión: se revisa la próxima vez.
+    }
     await prefs.setBool(_key(username), true);
-    if (!context.mounted) return;
+    if (!primeraVez || !context.mounted) return;
     await mostrar(context);
   }
 

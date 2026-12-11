@@ -83,6 +83,24 @@ extension _KorublogInicio on _HomePageState {
             title: 'Korublog',
             subtitle: 'Lecturas, historias y noticias del mundo Korulab.',
           ),
+          if (ServicioInstitucion.esSuperadmin) ...[
+            // El equipo KORULAB elige de qué colegio ve el Korublog.
+            DropdownButtonFormField<int>(
+              key: ValueKey(_colegiosKorublog.length),
+              initialValue: _colegioKorublog,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Korublog del colegio',
+                prefixIcon: Icon(Icons.school_rounded),
+              ),
+              items: [
+                for (final c in _colegiosKorublog)
+                  DropdownMenuItem(value: c.id, child: Text(c.nombre)),
+              ],
+              onChanged: _cambiarColegioKorublog,
+            ),
+            const SizedBox(height: 8),
+          ],
           SectionTitle(
             'Discusiones',
             trailing: FilledButton.icon(
@@ -216,7 +234,7 @@ extension _KorublogInicio on _HomePageState {
   }
 
   Future<void> _toggleDiscussionPin(DiscussionSpace space) async {
-    if (space.id == null || !_isAdmin) return;
+    if (space.id == null || !_moderaKorublog) return;
     try {
       final updated = await DBService.setDiscussionPinned(
         adminUsername: _currentUsername,
@@ -252,7 +270,7 @@ extension _KorublogInicio on _HomePageState {
 
   Widget _buildDiscussionCard(ThemeData theme, DiscussionSpace space) {
     final canManage =
-        _isAdmin ||
+        _moderaKorublog ||
         _isTeacher ||
         DBService.normalizeUsername(space.authorHandle) == _currentUsername;
     final muted = theme.colorScheme.onSurfaceVariant;
@@ -338,7 +356,7 @@ extension _KorublogInicio on _HomePageState {
                           if (action == 'delete') _deleteDiscussionSpace(space);
                         },
                         itemBuilder: (_) => [
-                          if (_isAdmin)
+                          if (_moderaKorublog)
                             PopupMenuItem(
                               value: 'pin',
                               child: Text(
@@ -479,6 +497,7 @@ extension _KorublogInicio on _HomePageState {
         description: result[1],
         author: _currentDisplayName,
         authorHandle: _currentUsername,
+        institucion: ServicioInstitucion.esSuperadmin ? _colegioKorublog : null,
       );
       wasSaved = true;
       await _loadDiscussionSpaces();
@@ -517,7 +536,7 @@ extension _KorublogInicio on _HomePageState {
           displayName: _currentDisplayName,
           userRole: _userRole,
           authorPhoto: _profilePhoto,
-          isAdmin: _isAdmin,
+          isAdmin: _moderaKorublog,
           isTeacher: _isTeacher,
         ),
       ),

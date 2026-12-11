@@ -12,6 +12,14 @@ class RoleManagementPage extends StatefulWidget {
 
 class _RoleManagementPageState extends State<RoleManagementPage> {
   List<Map<String, dynamic>> _users = [];
+  Map<int, String> _colegios = {};
+  List<CursoBasico> _cursos = [];
+  Map<String, Set<int>> _cursosPorUsuario = {};
+
+  /// Colegio que se está viendo (el superadmin puede cambiarlo).
+  int? _colegioElegido;
+  bool _colegioFijado = false;
+  String _busqueda = '';
   bool _isLoading = true;
   String? _error;
   final Set<String> _updatingUsers = {};
@@ -28,9 +36,29 @@ class _RoleManagementPageState extends State<RoleManagementPage> {
       final users = await DBService.getUsersForRoleManagement(
         widget.adminUsername,
       );
+      // Sin cursos la lista igual sirve: todo queda en "Sin curso".
+      var mapa = (
+        colegios: <int, String>{},
+        cursos: <CursoBasico>[],
+        cursosPorUsuario: <String, Set<int>>{},
+      );
+      try {
+        mapa = await ServicioInstitucion.mapaDeCursos();
+      } catch (e) {
+        debugPrint('No se pudieron cargar los cursos: $e');
+      }
       if (!mounted) return;
       setState(() {
         _users = List.of(users);
+        _colegios = mapa.colegios;
+        _cursos = mapa.cursos;
+        _cursosPorUsuario = mapa.cursosPorUsuario;
+        // Empieza en el colegio propio; el superadmin, que no tiene, en el
+        // primer colegio de la lista.
+        if (!_colegioFijado && ServicioInstitucion.id != null) {
+          _colegioElegido = ServicioInstitucion.id;
+          _colegioFijado = true;
+        }
         _isLoading = false;
         _error = null;
       });
@@ -134,9 +162,146 @@ class _RoleManagementPageState extends State<RoleManagementPage> {
     }
   }
 
+  Widget _tituloSeccion(ThemeData theme, String texto, int cantidad) => Padding(
+    padding: const EdgeInsets.only(top: 20, bottom: 4),
+    child: Text(
+      '${texto.toUpperCase()} · $cantidad',
+      style: theme.textTheme.labelLarge?.copyWith(
+        fontWeight: FontWeight.w900,
+        letterSpacing: 0.8,
+        color: theme.colorScheme.onSurfaceVariant,
+      ),
+    ),
+  );
+
+  String? _cursosDe(Map<String, dynamic> user) {
+    final ids = _cursosPorUsuario[user['id']] ?? const <int>{};
+    final nombres = [
+      for (final c in _cursos)
+        if (ids.contains(c.id)) c.nombre,
+    ];
+    return nombres.isEmpty ? null : nombres.join(' · ');
+  }
+
+  Widget _cuenta(
+    ThemeData theme,
+    Map<String, dynamic> user, {
+    bool mostrarCursos = false,
+  }) {
+    final username = user['username'] as String;
+    final role = user['role'] as String? ?? DBService.roleStudent;
+    final displayName = (user['display_name'] as String?)?.trim();
+    final isSystemAdmin =
+        username == DBService.adminUsername ||
+        username == DBService.koruColUsername;
+    final isCurrentAdmin =
+        username == DBService.normalizeUsername(widget.adminUsername);
+    final canDeleteTeacher =
+        role == DBService.roleTeacher && !isSystemAdmin && !isCurrentAdmin;
+    final canResetPassword =
+        role != DBService.roleAdmin && !isSystemAdmin && !isCurrentAdmin;
+    final cursos = mostrarCursos ? _cursosDe(user) : null;
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(nombreDeCuenta(user)),
+      subtitle: Text(
+        [
+          if (displayName != null && displayName.isNotEmpty) '@$username',
+          ?cursos,
+          if (mostrarCursos && cursos == null) 'Sin curso',
+        ].join('\n'),
+      ),
+      isThreeLine:
+          cursos != null && displayName != null && displayName.isNotEmpty,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (isSystemAdmin || isCurrentAdmin)
+            Text(DBService.roleLabel(role))
+          else
+            DropdownButton<String>(
+              value: role,
+              onChanged:
+                  _updatingUsers.contains(username) ||
+                      _deletingUsers.contains(username)
+                  ? null
+                  : (value) {
+                      if (value != null && value != role) {
+                        _changeRole(username, value);
+                      }
+                    },
+              items: const [
+                DropdownMenuItem(
+                  value: DBService.roleAdmin,
+                  child: Text('Administrador'),
+                ),
+                DropdownMenuItem(
+                  value: DBService.roleTeacher,
+                  child: Text('Profesor'),
+                ),
+                DropdownMenuItem(
+                  value: DBService.roleStudent,
+                  child: Text('Estudiante'),
+                ),
+              ],
+            ),
+          if (canResetPassword)
+            IconButton(
+              tooltip: 'Restablecer contraseña',
+              onPressed: _deletingUsers.contains(username)
+                  ? null
+                  : () => restablecerContrasena(
+                      context,
+                      solicitante: widget.adminUsername,
+                      username: username,
+                      nombre: displayName,
+                    ),
+              icon: const Icon(Icons.lock_reset_rounded),
+            ),
+          if (canDeleteTeacher)
+            IconButton(
+              tooltip: 'Eliminar cuenta de profesor',
+              onPressed: _deletingUsers.contains(username)
+                  ? null
+                  : () => _deleteTeacherAccount(username, displayName),
+              icon: _deletingUsers.contains(username)
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(Icons.delete_outline, color: theme.colorScheme.error),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final buscando = _busqueda.trim().isNotEmpty;
+    final visibles = _users.where((u) => cuentaCoincide(u, _busqueda)).toList();
+    final grupos = agruparCuentas(
+      cuentas: visibles,
+      colegios: _colegios,
+      cursos: _cursos,
+      cursosPorUsuario: _cursosPorUsuario,
+    );
+    // Todos los colegios con cuentas (sin filtrar), para el selector.
+    final todos = agruparCuentas(
+      cuentas: _users,
+      colegios: _colegios,
+      cursos: _cursos,
+      cursosPorUsuario: _cursosPorUsuario,
+    );
+    final varios = todos.length > 1;
+    final elegido = _colegioFijado && todos.any((c) => c.id == _colegioElegido)
+        ? _colegioElegido
+        : (todos.where((c) => c.esColegio).firstOrNull ?? todos.firstOrNull)
+              ?.id;
+    final colegio = grupos.where((c) => c.id == elegido).firstOrNull;
+
     return Scaffold(
       backgroundColor: theme.colorScheme.surface,
       appBar: AppBar(
@@ -147,145 +312,135 @@ class _RoleManagementPageState extends State<RoleManagementPage> {
           ? const _SupportLoadingIndicator()
           : _error != null
           ? Center(child: Text(_error!))
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                Text(
-                  'ADMINISTRADORES',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                const Text('Gestionan cuentas, PQRS y todo el contenido.'),
-                const SizedBox(height: 16),
-                Text(
-                  'PROFESORES',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  'Pueden moderar cualquier publicación o comentario de Korublog.',
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'ESTUDIANTES',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  'Participan y gestionan sus propias publicaciones y comentarios.',
-                ),
-                const SizedBox(height: 24),
-                Text(
-                  'Cuentas',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                ..._users.map((user) {
-                  final username = user['username'] as String;
-                  final role = user['role'] as String? ?? DBService.roleStudent;
-                  final displayName = (user['display_name'] as String?)?.trim();
-                  final isSystemAdmin =
-                      username == DBService.adminUsername ||
-                      username == DBService.koruColUsername;
-                  final isCurrentAdmin =
-                      username ==
-                      DBService.normalizeUsername(widget.adminUsername);
-                  final canDeleteTeacher =
-                      role == DBService.roleTeacher &&
-                      !isSystemAdmin &&
-                      !isCurrentAdmin;
-                  final canResetPassword =
-                      role != DBService.roleAdmin &&
-                      !isSystemAdmin &&
-                      !isCurrentAdmin;
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      displayName == null || displayName.isEmpty
-                          ? '@$username'
-                          : displayName,
-                    ),
-                    subtitle: Text('@$username'),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (isSystemAdmin || isCurrentAdmin)
-                          Text(DBService.roleLabel(role))
-                        else
-                          DropdownButton<String>(
-                            value: role,
-                            onChanged:
-                                _updatingUsers.contains(username) ||
-                                    _deletingUsers.contains(username)
-                                ? null
-                                : (value) {
-                                    if (value != null && value != role) {
-                                      _changeRole(username, value);
-                                    }
-                                  },
-                            items: const [
-                              DropdownMenuItem(
-                                value: DBService.roleAdmin,
-                                child: Text('Administrador'),
-                              ),
-                              DropdownMenuItem(
-                                value: DBService.roleTeacher,
-                                child: Text('Profesor'),
-                              ),
-                              DropdownMenuItem(
-                                value: DBService.roleStudent,
-                                child: Text('Estudiante'),
-                              ),
-                            ],
-                          ),
-                        if (canResetPassword)
-                          IconButton(
-                            tooltip: 'Restablecer contraseña',
-                            onPressed: _deletingUsers.contains(username)
-                                ? null
-                                : () => restablecerContrasena(
-                                    context,
-                                    solicitante: widget.adminUsername,
-                                    username: username,
-                                    nombre: displayName,
-                                  ),
-                            icon: const Icon(Icons.lock_reset_rounded),
-                          ),
-                        if (canDeleteTeacher)
-                          IconButton(
-                            tooltip: 'Eliminar cuenta de profesor',
-                            onPressed: _deletingUsers.contains(username)
-                                ? null
-                                : () => _deleteTeacherAccount(
-                                    username,
-                                    displayName,
-                                  ),
-                            icon: _deletingUsers.contains(username)
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : Icon(
-                                    Icons.delete_outline,
-                                    color: theme.colorScheme.error,
-                                  ),
+          : RefreshIndicator(
+              onRefresh: _loadUsers,
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+                children: [
+                  if (varios) ...[
+                    DropdownButtonFormField<int?>(
+                      key: ValueKey(elegido),
+                      initialValue: elegido,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Colegio',
+                        prefixIcon: Icon(Icons.school_rounded),
+                      ),
+                      items: [
+                        for (final c in todos)
+                          DropdownMenuItem(
+                            value: c.id,
+                            child: Text(
+                              '${c.nombre} (${c.total})',
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                       ],
+                      onChanged: (v) => setState(() {
+                        _colegioElegido = v;
+                        _colegioFijado = true;
+                      }),
                     ),
-                  );
-                }),
-              ],
+                    const SizedBox(height: 12),
+                  ],
+                  TextField(
+                    decoration: const InputDecoration(
+                      hintText: 'Buscar por nombre o usuario',
+                      prefixIcon: Icon(Icons.search_rounded),
+                    ),
+                    onChanged: (v) => setState(() => _busqueda = v),
+                  ),
+                  const SizedBox(height: 4),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.info_outline_rounded),
+                    title: const Text('¿Qué puede hacer cada rol?'),
+                    childrenPadding: const EdgeInsets.only(bottom: 8),
+                    expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                    children: const [
+                      Text(
+                        '• Administrador: crea los cursos del colegio, '
+                        'gestiona cuentas, avisos, PQRS y moderación.',
+                      ),
+                      SizedBox(height: 4),
+                      Text(
+                        '• Profesor: crea contenido y tareas, ve el avance '
+                        'de sus estudiantes y modera.',
+                      ),
+                      SizedBox(height: 4),
+                      Text(
+                        '• Estudiante: aprende, juega y participa en '
+                        'Korublog.',
+                      ),
+                    ],
+                  ),
+                  if (colegio == null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 32),
+                      child: Center(
+                        child: Text(
+                          buscando
+                              ? 'Nadie coincide con "${_busqueda.trim()}".'
+                              : 'No hay cuentas en este colegio.',
+                        ),
+                      ),
+                    )
+                  else ...[
+                    if (colegio.administradores.isNotEmpty) ...[
+                      _tituloSeccion(
+                        theme,
+                        'Administradores',
+                        colegio.administradores.length,
+                      ),
+                      for (final u in colegio.administradores)
+                        _cuenta(theme, u),
+                    ],
+                    if (colegio.profes.isNotEmpty) ...[
+                      _tituloSeccion(theme, 'Profes', colegio.profes.length),
+                      for (final u in colegio.profes)
+                        _cuenta(theme, u, mostrarCursos: true),
+                    ],
+                    if (colegio.totalEstudiantes > 0) ...[
+                      _tituloSeccion(
+                        theme,
+                        'Estudiantes',
+                        colegio.totalEstudiantes,
+                      ),
+                      for (final curso in colegio.estudiantesPorCurso)
+                        if (curso.cuentas.isNotEmpty)
+                          Card(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            child: ExpansionTile(
+                              // Al buscar se abren para ver los resultados.
+                              key: ValueKey(
+                                'curso-${curso.id}-$elegido-$buscando',
+                              ),
+                              initiallyExpanded: buscando,
+                              shape: const Border(),
+                              leading: Icon(
+                                curso.id == null
+                                    ? Icons.help_outline_rounded
+                                    : Icons.groups_rounded,
+                              ),
+                              title: Text(curso.nombre),
+                              subtitle: Text(
+                                curso.cuentas.length == 1
+                                    ? '1 estudiante'
+                                    : '${curso.cuentas.length} estudiantes',
+                              ),
+                              childrenPadding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                              ),
+                              children: [
+                                for (final u in curso.cuentas)
+                                  _cuenta(theme, u),
+                              ],
+                            ),
+                          ),
+                    ],
+                  ],
+                ],
+              ),
             ),
     );
   }

@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'modelos/imagen_perfil.dart';
 import 'modelos/perfil.dart';
+import 'modelos/datos_personales.dart';
 import 'servicios/koru_controlador.dart';
 import 'servicios/servicio_biometrico.dart';
 import 'servicios/sesion_actual.dart';
@@ -194,10 +195,30 @@ class DBService {
   static Future<bool> isTeacher(String username) async =>
       await _roleOf(username) == roleTeacher;
 
+  /// Marca como vista la guía de Koru. true solo si es la primera vez
+  /// para esta cuenta.
+  static Future<bool> marcarGuiaKoruVista() async =>
+      await _db.rpc('marcar_guia_koru') == true;
+
+  /// Pone al día la edad de la sesión con su fecha de nacimiento.
+  static Future<void> ponerEdadAlDia() async {
+    try {
+      await _db.rpc('mi_edad_al_dia');
+    } catch (_) {
+      // Sin conexión: se hace la próxima vez.
+    }
+  }
+
   static Future<bool> canModerateDiscussions(String username) async {
+    if (ServicioInstitucion.esSuperadmin) return true;
     final role = await _roleOf(username);
     return role == roleAdmin || role == roleTeacher;
   }
+
+  /// Administrador del colegio o del equipo KORULAB (superadmin, que puede
+  /// tener otro rol: korucol es "estudiante"). [username] es la sesión.
+  static Future<bool> _administra(String username) async =>
+      ServicioInstitucion.esSuperadmin || await isAdmin(username);
 
   static Future<bool> canTeachLessons(String username) =>
       canModerateDiscussions(username);
@@ -216,8 +237,7 @@ class DBService {
     required String username,
     required String newUsername,
     required String displayName,
-    required int? age,
-    required int? birthYear,
+    DateTime? fechaNacimiento,
     required String location,
     required String occupation,
     required String bio,
@@ -250,8 +270,10 @@ class DBService {
         .from(userTable)
         .update({
           'display_name': displayName,
-          'age': age,
-          'birth_year': birthYear,
+          // La edad la calcula la base con la fecha, que solo se pone una
+          // vez (las cuentas de antes no la tenían).
+          if (fechaNacimiento != null)
+            'fecha_nacimiento': fechaIso(fechaNacimiento),
           'location': location,
           'occupation': occupation,
           'bio': bio,
@@ -311,13 +333,15 @@ class DBService {
   static Future<List<Map<String, dynamic>>> getUsersForRoleManagement(
     String adminUsername,
   ) async {
-    if (!await isAdmin(adminUsername)) {
+    if (!await _administra(adminUsername)) {
       throw StateError('Solo los administradores pueden asignar roles.');
     }
     final rows = _rows(
       await _db
           .from(userTable)
-          .select('username, display_name, role')
+          .select(
+            'id, username, display_name, role, institucion_id, superadmin',
+          )
           .order('username'),
     );
     final users = rows.map(_profileRow).toList();
@@ -337,7 +361,7 @@ class DBService {
     required String targetUsername,
     required String role,
   }) async {
-    if (!await isAdmin(adminUsername) ||
+    if (!await _administra(adminUsername) ||
         ![roleAdmin, roleTeacher, roleStudent].contains(role)) {
       return false;
     }
@@ -363,7 +387,7 @@ class DBService {
     required String adminUsername,
     required String targetUsername,
   }) async {
-    if (!await isAdmin(adminUsername)) {
+    if (!await _administra(adminUsername)) {
       throw StateError('Solo los administradores pueden eliminar cuentas.');
     }
     final normalizedTarget = normalizeUsername(targetUsername);
@@ -995,21 +1019,36 @@ class DBService {
       'category': category,
       'subject': subject,
       'message': message,
+      // El curso en el que está el estudiante: su PQRS llega primero a los
+      // profes de ese curso. La base decide a quién llega.
+      'grupo_id': ?ServicioInstitucion.cursoActual.value?.id,
     });
   }
 
+  /// PQRS que me toca atender (profe: las de sus cursos; equipo KORULAB:
+  /// las escaladas y las que llegan directo) y las que escalé. Cada una
+  /// trae `rol_autor`, `colegio`, `curso`, `escalada_por_nombre`,
+  /// `nota_escalado`, `nivel` y `puedo_atender`.
   static Future<List<Map<String, dynamic>>> getSupportRequests(
     String adminUsername,
   ) async {
-    if (!await isAdmin(adminUsername)) {
-      throw StateError('Solo la cuenta administradora puede revisar las PQRS.');
+    final datos = await _db.rpc('pqrs_bandeja');
+    return [
+      for (final fila in datos as List)
+        _withLocalDate(Map<String, dynamic>.from(fila as Map)),
+    ];
+  }
+
+  /// El profe pasa la PQRS al equipo KORULAB con una nota.
+  static Future<void> escalarPqrs(int requestId, String nota) async {
+    try {
+      await _db.rpc(
+        'escalar_pqrs',
+        params: {'p_request_id': requestId, 'p_nota': nota.trim()},
+      );
+    } on PostgrestException catch (e) {
+      throw StateError(e.message);
     }
-    return _rows(
-      await _db
-          .from(supportRequestTable)
-          .select()
-          .order('created_at', ascending: false),
-    ).map(_withLocalDate).toList();
   }
 
   static Future<void> updateSupportRequestStatus({
@@ -1018,9 +1057,7 @@ class DBService {
     required String status,
     String? resolutionMessage,
   }) async {
-    if (!await isAdmin(adminUsername)) {
-      throw StateError('Solo la cuenta administradora puede revisar las PQRS.');
-    }
+    // Quién puede (el profe del curso o el equipo KORULAB) lo decide la base.
     if (!['Pendiente', 'En revisión', 'Resuelta'].contains(status)) {
       throw ArgumentError.value(status, 'status', 'Estado no válido');
     }
@@ -1042,8 +1079,9 @@ class DBService {
     );
   }
 
-  static Future<bool> canSendBroadcastMessages(String username) =>
-      canModerateDiscussions(username);
+  static Future<bool> canSendBroadcastMessages(String username) async =>
+      ServicioInstitucion.esSuperadmin ||
+      await canModerateDiscussions(username);
 
   static Future<List<Map<String, dynamic>>> getMessages(String username) async {
     final handle = normalizeUsername(username);
@@ -1063,6 +1101,7 @@ class DBService {
     required String senderUsername,
     required String title,
     required String message,
+    int? institucion,
   }) async {
     if (!await canSendBroadcastMessages(senderUsername)) {
       throw StateError(
@@ -1080,6 +1119,8 @@ class DBService {
       'title': subject,
       'message': body,
       'kind': 'general',
+      // Solo cuenta para el superadmin; a los demás la base les pone el suyo.
+      'institucion_id': ?institucion,
     });
   }
 
@@ -1087,16 +1128,24 @@ class DBService {
   //  Comunidad
   // ─────────────────────────────────────────────
 
-  static Future<List<Map<String, dynamic>>> getDiscussionSpaces() async {
+  /// Publicaciones del Korublog. Cada quien ve el de su colegio; el equipo
+  /// KORULAB pasa [institucion] para ver el de un colegio.
+  static Future<List<Map<String, dynamic>>> getDiscussionSpaces({
+    int? institucion,
+  }) async {
+    var consulta = _db.from(discussionTable).select();
+    var respuestas = _db.from(replyTable).select();
+    if (institucion != null) {
+      consulta = consulta.eq('institucion_id', institucion);
+      respuestas = respuestas.eq('institucion_id', institucion);
+    }
     final spaces = _rows(
-      await _db
-          .from(discussionTable)
-          .select()
+      await consulta
           .order('is_pinned', ascending: false)
           .order('created_at', ascending: false),
     );
     final replies = _rows(
-      await _db.from(replyTable).select().order('created_at', ascending: true),
+      await respuestas.order('created_at', ascending: true),
     );
 
     final handles = {
@@ -1151,7 +1200,7 @@ class DBService {
     required int discussionId,
     required bool isPinned,
   }) async {
-    if (!await isAdmin(adminUsername)) {
+    if (!await _administra(adminUsername)) {
       throw StateError('Solo los administradores pueden fijar discusiones.');
     }
     final result = await _db.rpc(
@@ -1166,6 +1215,7 @@ class DBService {
     required String description,
     required String author,
     String authorHandle = '',
+    int? institucion,
   }) async {
     final row = await _db
         .from(discussionTable)
@@ -1174,6 +1224,8 @@ class DBService {
           'description': description,
           'author': author,
           'author_handle': authorHandle,
+          // Solo cuenta para el equipo KORULAB (elige el colegio).
+          'institucion_id': ?institucion,
         })
         .select('id')
         .single();
@@ -1297,6 +1349,8 @@ class DBService {
     required String email,
     required String password,
     String? codigoGrupo,
+    DateTime? fechaNacimiento,
+    String? genero,
   }) async {
     final normalizedUsername = normalizeUsername(username);
     if (!isValidUsername(normalizedUsername) ||
@@ -1313,6 +1367,10 @@ class DBService {
           // La base de datos la pone en la institución y el grupo del código.
           if (codigoGrupo != null && codigoGrupo.isNotEmpty)
             'codigo_grupo': codigoGrupo,
+          // La base calcula la edad con la fecha.
+          if (fechaNacimiento != null)
+            'fecha_nacimiento': fechaIso(fechaNacimiento),
+          'gender': ?genero,
         },
       );
       // Con "Confirm email" activo, un correo repetido devuelve identities vacío.
@@ -1387,7 +1445,8 @@ class DBService {
     String username, {
     String? contrasena,
   }) async {
-    if (!await canModerateDiscussions(requesterUsername)) {
+    if (!ServicioInstitucion.esSuperadmin &&
+        !await canModerateDiscussions(requesterUsername)) {
       throw StateError(
         'Solo profesores y administradores pueden restablecer contraseñas.',
       );

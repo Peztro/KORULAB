@@ -2,11 +2,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../juegos/datos_juegos.dart';
 import '../../juegos/records_diverkoru.dart';
+import '../../servicios/servicio_institucion.dart';
 import '../../servicios/servicio_ranking.dart';
 import '../../tema/tema_korulab.dart';
 import '../../widgets/ui_koru.dart';
 
-/// Ranking global de un juego de DiverKoru: los mejores estudiantes.
+/// Ranking de un juego de DiverKoru: los mejores estudiantes del curso
+/// actual o de todo el colegio (se cambia con el selector).
 ///
 /// Al aparecer sube tu récord (el de esta partida, [valorPartida], o el
 /// guardado en el teléfono) para que cuente aunque lo hicieras antes.
@@ -29,6 +31,11 @@ class RankingJuego extends StatefulWidget {
 }
 
 class _RankingJuegoState extends State<RankingJuego> {
+  /// Curso del estudiante (null para profes o si no tiene).
+  final Grupo? _curso = ServicioInstitucion.cursoActual.value;
+
+  /// Empieza en el ranking del curso si tiene uno.
+  late bool _delCurso = _curso != null;
   late Future<List<PuestoRanking>> _carga = _cargar();
 
   @override
@@ -36,6 +43,17 @@ class _RankingJuegoState extends State<RankingJuego> {
     super.didUpdateWidget(old);
     if (old.juego != widget.juego) _carga = _cargar();
   }
+
+  Future<List<PuestoRanking>> _consultar() => ServicioRanking.ranking(
+    widget.juego,
+    limite: widget.compacto ? 5 : 20,
+    grupo: _delCurso ? _curso?.id : null,
+  );
+
+  void _cambiarAlcance(bool delCurso) => setState(() {
+    _delCurso = delCurso;
+    _carga = _consultar();
+  });
 
   Future<List<PuestoRanking>> _cargar() async {
     final juego = widget.juego;
@@ -48,7 +66,7 @@ class _RankingJuegoState extends State<RankingJuego> {
     } catch (_) {
       // Marca rechazada o sin conexión: se muestra el ranking igual.
     }
-    return ServicioRanking.ranking(juego, limite: widget.compacto ? 5 : 20);
+    return _consultar();
   }
 
   @override
@@ -112,12 +130,18 @@ class _RankingJuegoState extends State<RankingJuego> {
             children: [
               Row(
                 children: [
-                  Icon(Icons.public_rounded, color: koru.agua),
+                  Icon(
+                    _delCurso ? Icons.groups_rounded : Icons.school_rounded,
+                    color: koru.agua,
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Ranking de Korulab',
+                      _delCurso
+                          ? 'Ranking de ${_curso!.nombre}'
+                          : 'Ranking del colegio',
                       style: theme.textTheme.titleMedium,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                   Text(
@@ -130,6 +154,26 @@ class _RankingJuegoState extends State<RankingJuego> {
                   ),
                 ],
               ),
+              if (_curso != null) ...[
+                const SizedBox(height: 8),
+                SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment(
+                      value: true,
+                      label: Text('Mi curso', overflow: TextOverflow.ellipsis),
+                      icon: const Icon(Icons.groups_rounded),
+                    ),
+                    const ButtonSegment(
+                      value: false,
+                      label: Text('Colegio'),
+                      icon: Icon(Icons.school_rounded),
+                    ),
+                  ],
+                  selected: {_delCurso},
+                  onSelectionChanged: (v) => _cambiarAlcance(v.first),
+                ),
+              ],
               const SizedBox(height: 6),
               contenido,
             ],

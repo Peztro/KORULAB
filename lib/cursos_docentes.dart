@@ -340,10 +340,14 @@ class TeacherCourseEditorPage extends StatefulWidget {
   final String username;
   final Map<String, dynamic>? course;
 
+  /// Se llama con el id de la unidad recién creada (no al editar).
+  final void Function(int id)? alCrear;
+
   const TeacherCourseEditorPage({
     super.key,
     required this.username,
     this.course,
+    this.alCrear,
   });
 
   @override
@@ -436,12 +440,13 @@ class _TeacherCourseEditorPageState extends State<TeacherCourseEditorPage> {
         );
         if (!ok) throw StateError('Sin permiso');
       } else {
-        await DBService.createTeacherCourse(
+        final id = await DBService.createTeacherCourse(
           teacherUsername: widget.username,
           title: _title.text,
           subtitle: _subtitle.text,
           activitiesJson: json,
         );
+        widget.alCrear?.call(id);
       }
       if (mounted) Navigator.pop(context, true);
     } catch (_) {

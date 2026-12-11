@@ -4644,3 +4644,869 @@ grant execute on function public.renombrar_institucion(bigint, text) to authenti
 grant execute on function public.instituciones_resumen() to authenticated;
 grant execute on function public.administradores_institucion(bigint) to authenticated;
 grant execute on function public.nombrar_admin_institucion(bigint, text, boolean) to authenticated;
+
+-- El equipo KORULAB (superadmins) no pertenece a ningún colegio.
+--
+-- Antes koruadm y korucol vivían en "Cuentas testers". Ahora:
+--   * Su institucion_id es null y entran sin código de curso.
+--   * Ven y resuelven los reportes de moderación de todos los colegios
+--     (con el nombre del colegio) y las PQRS de todos (eso ya era así).
+--   * Cada aviso general que publican va al colegio que eligen.
+--   * No tienen chats ni Korublog propios: no son de ningún colegio.
+--
+-- Además, nadie sin colegio puede crear contenido (antes quedaba con
+-- institucion_id null, invisible para todos).
+--
+-- Depende de 20261212 (instituciones), 20261204 (reportes) y 20261214.
+
+create or replace function pg_temp.parchar(p_funcion text, p_busca text, p_pone text)
+returns void language plpgsql as $f$
+declare
+  cuerpo text := pg_get_functiondef(p_funcion::regprocedure);
+begin
+  if position(p_busca in cuerpo) = 0 then
+    raise exception 'No se encontró "%" en %', p_busca, p_funcion;
+  end if;
+  execute replace(cuerpo, p_busca, p_pone);
+end $f$;
+
+-- Lo que la app necesita al entrar. Un superadmin sin colegio no debe ver
+-- la pantalla "Únete a tu curso".
+create or replace function public.mi_institucion_info()
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select case
+    when p.superadmin then jsonb_build_object(
+      'id', i.id, 'nombre', i.nombre, 'superadmin', true)
+    when i.id is null then null
+    else jsonb_build_object('id', i.id, 'nombre', i.nombre, 'superadmin', false)
+  end
+  from public.profiles p
+  left join public.instituciones i on i.id = p.institucion_id
+  where p.id = auth.uid()
+$$;
+
+-- Institución del contenido nuevo.
+--   * Usuario normal: siempre la suya (no la puede elegir).
+--   * Superadmin: la que mande (el aviso de un colegio). Si no manda
+--     ninguna y es un aviso a una persona, la de esa persona.
+--   * Si al final no hay colegio, no se guarda.
+create or replace function public._poner_institucion() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  v_para text;
+begin
+  if tg_op = 'UPDATE' then
+    new.institucion_id := old.institucion_id;
+    return new;
+  end if;
+  if auth.uid() is null then
+    return new;
+  end if;
+  if not public.is_superadmin() then
+    new.institucion_id := public.mi_institucion();
+  elsif new.institucion_id is null and tg_table_name = 'messages' then
+    v_para := to_jsonb(new)->>'recipient_username';
+    if v_para is not null and v_para <> '*' then
+      select institucion_id into new.institucion_id
+      from public.profiles where username = v_para;
+    end if;
+  end if;
+  if new.institucion_id is null then
+    if public.is_superadmin() then
+      raise exception 'Elige el colegio al que va dirigido.';
+    end if;
+    raise exception 'Tu cuenta aún no pertenece a ningún colegio.';
+  end if;
+  return new;
+end $$;
+
+-- El superadmin ve los avisos generales que ha publicado en cualquier
+-- colegio (para revisar lo enviado).
+drop policy if exists messages_select on public.messages;
+create policy messages_select on public.messages for select to authenticated
+  using (
+    recipient_username = public.my_username()
+    or (recipient_username = '*'
+        and (institucion_id = public.mi_institucion() or public.is_superadmin()))
+  );
+
+-- Moderación --------------------------------------------------------------
+
+create or replace function public._reporte_de_mi_institucion(p_reporte bigint)
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.is_superadmin() or exists (
+    select 1 from public.reportes r
+    join public.profiles p on p.id = r.reportante_id
+    where r.id = p_reporte and p.institucion_id = public.mi_institucion())
+$$;
+
+-- Cambia lo que devuelve (agrega "colegio"), así que hay que borrarla.
+drop function if exists public.reportes_moderacion(text);
+create function public.reportes_moderacion(p_estado text default 'pendiente')
+returns table (
+  id bigint,
+  tipo text,
+  objeto_id bigint,
+  contenido text,
+  motivo text,
+  detalle text,
+  estado text,
+  accion text,
+  created_at timestamptz,
+  reportante_usuario text,
+  reportante_nombre text,
+  reportado_usuario text,
+  reportado_nombre text,
+  reportado_foto text,
+  veces_reportado bigint,
+  colegio text
+)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not (public.is_staff() or public.is_superadmin()) then
+    raise exception 'Solo profes y administradores.';
+  end if;
+  return query
+  select r.id, r.tipo, r.objeto_id, r.contenido, r.motivo, r.detalle, r.estado,
+         r.accion, r.created_at,
+         a.username, a.display_name,
+         b.username, b.display_name, b.profile_photo,
+         (select count(*) from public.reportes x where x.reportado_id = r.reportado_id),
+         i.nombre
+  from public.reportes r
+  left join public.profiles a on a.id = r.reportante_id
+  left join public.profiles b on b.id = r.reportado_id
+  left join public.instituciones i on i.id = a.institucion_id
+  where r.estado = p_estado
+    and (public.is_superadmin() or a.institucion_id = public.mi_institucion())
+  order by r.created_at desc
+  limit 200;
+end $$;
+
+select pg_temp.parchar(
+  'public.moderar_reporte(bigint, text)',
+  'if not public.is_staff() then',
+  'if not (public.is_staff() or public.is_superadmin()) then');
+
+create or replace function public.reportes_pendientes()
+returns int
+language sql stable security definer set search_path = public as $$
+  select case
+    when public.is_superadmin()
+      then (select count(*)::int from public.reportes where estado = 'pendiente')
+    when public.is_staff()
+      then (select count(*)::int from public.reportes r
+            join public.profiles p on p.id = r.reportante_id
+            where r.estado = 'pendiente'
+              and p.institucion_id = public.mi_institucion())
+    else 0 end
+$$;
+
+-- Unirse a un curso cambiaría el colegio del superadmin: no aplica.
+select pg_temp.parchar(
+  'public.unirme_a_grupo(text)',
+  'if yo is null then raise exception ''Debes iniciar sesión.''; end if;',
+  'if yo is null then raise exception ''Debes iniciar sesión.''; end if;
+  if public.is_superadmin() then
+    raise exception ''El equipo KORULAB no se une a cursos.'';
+  end if;');
+
+-- Datos: el equipo KORULAB sale de "Cuentas testers" ------------------------
+
+select set_config('app.cambiar_institucion', '1', true);
+delete from public.grupo_miembros m
+using public.profiles p
+where p.id = m.user_id and p.superadmin;
+update public.profiles set institucion_id = null where superadmin;
+
+-- Permisos ----------------------------------------------------------------
+
+revoke all on function public.reportes_moderacion(text) from public, anon;
+grant execute on function public.reportes_moderacion(text) to authenticated;
+
+-- El equipo KORULAB actúa como administrador aunque su rol sea otro
+-- (korucol es "estudiante"): publica avisos y borra cuentas.
+drop policy if exists messages_insert_superadmin on public.messages;
+create policy messages_insert_superadmin on public.messages for insert to authenticated
+  with check (
+    public.is_superadmin()
+    and sender_username = public.my_username()
+    and recipient_username = '*'
+    and kind = 'general'
+    and support_request_id is null
+  );
+
+select pg_temp.parchar(
+  'public.admin_delete_user(text)',
+  'if not public.is_admin() then',
+  'if not (public.is_admin() or public.is_superadmin()) then');
+
+-- Cursos de verdad: tareas por curso y PQRS que suben por escalas.
+--
+-- Tareas
+--   * Cada tarea nueva va a un curso (grupo_id). Las de antes (sin curso)
+--     siguen siendo de todo el colegio.
+--   * Puede pedir una unidad de Ruta Eko (curso_id) o una lección de Ruta
+--     Eko o Ekonsejos (leccion_id): una de las dos.
+--   * El estudiante solo ve las tareas de sus cursos. El profe solo asigna
+--     a cursos en los que está (el administrador, a cualquiera del colegio).
+--   * avance_curso y resumen_respuestas aceptan un curso (p_grupo).
+--
+-- PQRS
+--   * La PQRS de un estudiante lleva el curso desde donde la envió y llega
+--     primero a los profes de ese curso (nivel 'profe').
+--   * El profe la responde o la escala al equipo KORULAB (nivel 'korulab'),
+--     con una nota. Las de profes y administradores van directo a KORULAB.
+--   * El equipo KORULAB ve quién la envió, quién la escaló, el colegio y el
+--     curso (pqrs_bandeja). Los coordinadores ya no reciben PQRS.
+--
+-- Depende de 20261212 (instituciones), 20261215 (superadmin sin colegio),
+-- 20261206 (tareas) y 20261017 (PQRS).
+
+-- Tareas --------------------------------------------------------------------
+
+alter table public.tareas
+  add column if not exists grupo_id bigint references public.grupos(id) on delete cascade,
+  add column if not exists leccion_id bigint references public.teacher_lessons(id) on delete cascade;
+alter table public.tareas alter column curso_id drop not null;
+alter table public.tareas drop constraint if exists tareas_unidad_o_leccion;
+alter table public.tareas add constraint tareas_unidad_o_leccion
+  check ((curso_id is null) <> (leccion_id is null));
+create index if not exists tareas_grupo_idx on public.tareas (grupo_id);
+
+-- ¿Estoy en ese curso?
+create or replace function public.soy_de_grupo(p_grupo bigint)
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.grupo_miembros
+    where grupo_id = p_grupo and user_id = auth.uid())
+$$;
+
+-- ¿Puedo asignar tareas o ver el avance de ese curso? Sus profes y el
+-- administrador del colegio.
+create or replace function public.puedo_supervisar_grupo(p_grupo bigint)
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.grupos g
+    where g.id = p_grupo
+      and g.institucion_id = public.mi_institucion()
+      and (public.is_admin()
+           or (public.is_staff() and public.soy_de_grupo(g.id))))
+$$;
+
+drop policy if exists tareas_select on public.tareas;
+create policy tareas_select on public.tareas for select to authenticated
+  using (
+    institucion_id = public.mi_institucion()
+    and (public.is_staff() or grupo_id is null or public.soy_de_grupo(grupo_id))
+  );
+
+drop policy if exists tareas_insert on public.tareas;
+create policy tareas_insert on public.tareas for insert to authenticated
+  with check (
+    public.is_staff() and profesor_username = public.my_username()
+    and grupo_id is not null and public.puedo_supervisar_grupo(grupo_id)
+    and (curso_id is null or exists (
+      select 1 from public.teacher_courses c
+      where c.id = curso_id and c.institucion_id = public.mi_institucion()))
+    and (leccion_id is null or exists (
+      select 1 from public.teacher_lessons l
+      where l.id = leccion_id and l.institucion_id = public.mi_institucion()))
+  );
+
+drop policy if exists tareas_update on public.tareas;
+create policy tareas_update on public.tareas for update to authenticated
+  using (institucion_id = public.mi_institucion()
+         and (profesor_username = public.my_username() or public.is_admin()))
+  with check (institucion_id = public.mi_institucion()
+              and (profesor_username = public.my_username() or public.is_admin())
+              and (grupo_id is null or public.puedo_supervisar_grupo(grupo_id)));
+
+-- Avance y preguntas difíciles: de un curso o, sin p_grupo, del colegio.
+-- Cambia la firma, así que se borran las de antes.
+drop function if exists public.avance_curso(text[]);
+create function public.avance_curso(p_referencias text[], p_grupo bigint default null)
+returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.is_staff() then
+    raise exception 'Solo los profes pueden ver el avance.';
+  end if;
+  if p_grupo is not null and not public.puedo_supervisar_grupo(p_grupo) then
+    raise exception 'Ese curso no es tuyo.';
+  end if;
+  return coalesce((
+    select jsonb_agg(fila order by fila ->> 'nombre')
+    from (
+      select jsonb_build_object(
+        'username', p.username,
+        'nombre', coalesce(nullif(trim(p.display_name), ''), p.username),
+        'completadas', count(distinct g.referencia),
+        'completo_el', case when count(distinct g.referencia)
+                                 >= cardinality(p_referencias)
+                            then max(g.primera) end,
+        'ultima', max(g.ultima)
+      ) as fila
+      from public.profiles p
+      left join (
+        select user_id, referencia, min(dia) as primera, max(dia) as ultima
+        from public.ganancias
+        where origen = 'actividad' and referencia = any (p_referencias)
+        group by user_id, referencia
+      ) g on g.user_id = p.id
+      where p.role = 'student'
+        and p.institucion_id = public.mi_institucion()
+        and (p_grupo is null or exists (
+          select 1 from public.grupo_miembros m
+          where m.grupo_id = p_grupo and m.user_id = p.id))
+      group by p.id, p.username, p.display_name
+    ) t
+  ), '[]'::jsonb);
+end $$;
+
+drop function if exists public.resumen_respuestas(text[]);
+create function public.resumen_respuestas(p_referencias text[], p_grupo bigint default null)
+returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.is_staff() then
+    raise exception 'Solo los profes pueden ver este resumen.';
+  end if;
+  if p_grupo is not null and not public.puedo_supervisar_grupo(p_grupo) then
+    raise exception 'Ese curso no es tuyo.';
+  end if;
+  return coalesce((
+    select jsonb_agg(fila order by (fila ->> 'fallos')::int desc)
+    from (
+      select jsonb_build_object(
+        'referencia', r.referencia,
+        'pregunta', r.pregunta,
+        'intentos', count(*),
+        'fallos', count(*) filter (where not r.correcta),
+        'estudiantes', count(distinct r.user_id)
+      ) as fila
+      from public.respuestas_actividad r
+      join public.profiles p on p.id = r.user_id
+      where r.referencia = any (p_referencias)
+        and p.institucion_id = public.mi_institucion()
+        and (p_grupo is null or exists (
+          select 1 from public.grupo_miembros m
+          where m.grupo_id = p_grupo and m.user_id = p.id))
+      group by r.referencia, r.pregunta
+    ) t
+  ), '[]'::jsonb);
+end $$;
+
+-- PQRS ------------------------------------------------------------------------
+
+alter table public.support_requests
+  add column if not exists grupo_id bigint references public.grupos(id) on delete set null,
+  add column if not exists nivel text not null default 'korulab',
+  add column if not exists escalada_por text,
+  add column if not exists escalada_en timestamptz,
+  add column if not exists nota_escalado text;
+alter table public.support_requests drop constraint if exists support_requests_nivel_check;
+alter table public.support_requests add constraint support_requests_nivel_check
+  check (nivel in ('profe', 'korulab'));
+alter table public.support_requests drop constraint if exists support_requests_nota_check;
+alter table public.support_requests add constraint support_requests_nota_check
+  check (nota_escalado is null or length(nota_escalado) <= 500);
+
+-- Al crearla se decide a quién llega. Nadie lo elige: solo el curso, que
+-- debe ser uno suyo.
+create or replace function public._pqrs_nivel() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then
+    return new;
+  end if;
+  new.escalada_por := null;
+  new.escalada_en := null;
+  new.nota_escalado := null;
+  if new.grupo_id is not null and not public.soy_de_grupo(new.grupo_id) then
+    raise exception 'Ese curso no es tuyo.';
+  end if;
+  -- Estudiante con curso que tiene profes: primero a ellos.
+  if public.my_role() = 'student' and new.grupo_id is not null and exists (
+       select 1 from public.grupo_miembros m
+       join public.profiles p on p.id = m.user_id
+       where m.grupo_id = new.grupo_id and p.role = 'teacher') then
+    new.nivel := 'profe';
+  else
+    new.nivel := 'korulab';
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists pqrs_nivel on public.support_requests;
+create trigger pqrs_nivel before insert on public.support_requests
+  for each row execute function public._pqrs_nivel();
+
+-- ¿Me toca atender esta PQRS?
+create or replace function public._atiendo_pqrs(p_request_id bigint)
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.support_requests s
+    where s.id = p_request_id
+      and (
+        (s.nivel = 'korulab' and public.is_superadmin())
+        or (s.nivel = 'profe' and public.my_role() = 'teacher'
+            and s.institucion_id = public.mi_institucion()
+            and public.soy_de_grupo(s.grupo_id))
+      ))
+$$;
+
+drop policy if exists support_select on public.support_requests;
+create policy support_select on public.support_requests for select to authenticated
+  using (
+    username = public.my_username()
+    or public._atiendo_pqrs(id)
+    -- El profe que la escaló la sigue viendo (sin poder cambiarla).
+    or (escalada_por = public.my_username()
+        and institucion_id = public.mi_institucion())
+  );
+
+-- Solo se cambian con las funciones de abajo.
+drop policy if exists support_update on public.support_requests;
+
+create or replace function public.update_support_request_status(
+  p_request_id bigint,
+  p_status text,
+  p_resolution_message text default null
+) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  request_row public.support_requests;
+  sender text := public.my_username();
+begin
+  if not public._atiendo_pqrs(p_request_id) then
+    raise exception 'Esta PQRS no te corresponde.';
+  end if;
+  if p_status not in ('Pendiente', 'En revisión', 'Resuelta') then
+    raise exception 'Estado de PQRS no válido.';
+  end if;
+  if p_status = 'Resuelta'
+     and length(trim(coalesce(p_resolution_message, ''))) < 10 then
+    raise exception 'Describe la resolución con al menos 10 caracteres.';
+  end if;
+
+  select * into request_row
+  from public.support_requests
+  where id = p_request_id
+  for update;
+  if request_row.status = 'Resuelta' then
+    raise exception 'Esta PQRS ya está resuelta y no puede cambiar de estado.';
+  end if;
+  if request_row.status = p_status then
+    return;
+  end if;
+
+  update public.support_requests
+  set status = p_status,
+      resolved_at = case when p_status = 'Resuelta' then now() else null end,
+      resolution = case when p_status = 'Resuelta' then trim(p_resolution_message) else null end
+  where id = p_request_id;
+
+  if p_status = 'En revisión' then
+    insert into public.messages (
+      sender_username, recipient_username, title, message, kind, support_request_id
+    ) values (
+      sender, request_row.username, 'Tu PQRS está en revisión',
+      'Revisamos tu solicitud y ya está en ejecución. Te avisaremos cuando se resuelva.',
+      'support_review', request_row.id
+    );
+  elsif p_status = 'Resuelta' then
+    insert into public.messages (
+      sender_username, recipient_username, title, message, kind, support_request_id
+    ) values (
+      sender, request_row.username, 'Tu PQRS fue resuelta',
+      trim(p_resolution_message), 'support_resolved', request_row.id
+    );
+  end if;
+end;
+$$;
+
+-- El profe pasa la PQRS al equipo KORULAB.
+create or replace function public.escalar_pqrs(p_request_id bigint, p_nota text)
+returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  request_row public.support_requests;
+begin
+  select * into request_row from public.support_requests
+  where id = p_request_id for update;
+  if request_row.id is null or request_row.nivel <> 'profe'
+     or not public._atiendo_pqrs(p_request_id) then
+    raise exception 'Esta PQRS no te corresponde.';
+  end if;
+  if request_row.status = 'Resuelta' then
+    raise exception 'Esta PQRS ya está resuelta.';
+  end if;
+  if length(trim(coalesce(p_nota, ''))) not between 10 and 500 then
+    raise exception 'Cuéntale al equipo KORULAB por qué la escalas (10 a 500 caracteres).';
+  end if;
+
+  update public.support_requests
+  set nivel = 'korulab',
+      status = 'Pendiente',
+      escalada_por = public.my_username(),
+      escalada_en = now(),
+      nota_escalado = trim(p_nota)
+  where id = p_request_id;
+
+  insert into public.messages (
+    sender_username, recipient_username, title, message, kind, support_request_id
+  ) values (
+    public.my_username(), request_row.username, 'Tu PQRS pasó al equipo KORULAB',
+    'Tu profe la envió al equipo KORULAB para que la resuelva. Te avisaremos.',
+    'support_review', request_row.id
+  );
+end $$;
+
+-- Bandeja de quien atiende PQRS: cada una con quién la envió (y su rol),
+-- quién la escaló, el colegio y el curso.
+create or replace function public.pqrs_bandeja()
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(fila order by fila ->> 'created_at' desc), '[]'::jsonb)
+  from (
+    select to_jsonb(s) || jsonb_build_object(
+      'rol_autor', autor.role,
+      'colegio', i.nombre,
+      'curso', g.nombre,
+      'escalada_por_nombre',
+        coalesce(nullif(trim(profe.display_name), ''), s.escalada_por),
+      'puedo_atender', public._atiendo_pqrs(s.id)
+    ) as fila
+    from public.support_requests s
+    left join public.profiles autor on autor.username = s.username
+    left join public.instituciones i on i.id = s.institucion_id
+    left join public.grupos g on g.id = s.grupo_id
+    left join public.profiles profe on profe.username = s.escalada_por
+    where public._atiendo_pqrs(s.id)
+       or (s.escalada_por = public.my_username()
+           and s.institucion_id = public.mi_institucion())
+  ) t
+$$;
+
+-- Permisos ----------------------------------------------------------------
+
+revoke all on function public.soy_de_grupo(bigint) from public, anon;
+revoke all on function public.puedo_supervisar_grupo(bigint) from public, anon;
+revoke all on function public.avance_curso(text[], bigint) from public, anon;
+revoke all on function public.resumen_respuestas(text[], bigint) from public, anon;
+revoke all on function public._pqrs_nivel() from public, anon, authenticated;
+revoke all on function public._atiendo_pqrs(bigint) from public, anon;
+revoke all on function public.escalar_pqrs(bigint, text) from public, anon;
+revoke all on function public.pqrs_bandeja() from public, anon;
+
+grant execute on function public.soy_de_grupo(bigint) to authenticated;
+grant execute on function public.puedo_supervisar_grupo(bigint) to authenticated;
+grant execute on function public.avance_curso(text[], bigint) to authenticated;
+grant execute on function public.resumen_respuestas(text[], bigint) to authenticated;
+grant execute on function public._atiendo_pqrs(bigint) to authenticated;
+grant execute on function public.escalar_pqrs(bigint, text) to authenticated;
+grant execute on function public.pqrs_bandeja() to authenticated;
+grant execute on function public.update_support_request_status(bigint, text, text) to authenticated;
+
+-- Fecha de nacimiento y género al registrarse; Korublog del equipo KORULAB.
+--
+-- Fecha de nacimiento
+--   * Se pide al crear la cuenta (profes, coordinadores y estudiantes).
+--   * La edad (age) y el año (birth_year) se calculan solos y nadie los
+--     escribe a mano.
+--   * El usuario no la puede cambiar. Quien no la tiene (cuentas de antes)
+--     la pone una sola vez; un administrador del colegio o el equipo
+--     KORULAB la pueden corregir.
+--   * mi_edad_al_dia() pone la edad al día (la app la llama al entrar).
+--
+-- Género: se pide al crear la cuenta y se puede cambiar cuando se quiera.
+--
+-- Korublog del equipo KORULAB: ve, modera y publica en el Korublog del
+-- colegio que elija (antes no tenía ninguno).
+--
+-- Bienvenida en cada colegio: las publicaciones fijadas de koruadm (la de
+-- bienvenida) se copian en el Korublog de cada colegio, incluidos los
+-- nuevos. Cada copia es una conversación aparte (sin las respuestas).
+--
+-- Depende de 20261212 (instituciones) y 20261215 (superadmin sin colegio).
+
+-- Fecha de nacimiento -------------------------------------------------------
+
+alter table public.profiles
+  add column if not exists fecha_nacimiento date;
+alter table public.profiles drop constraint if exists profiles_fecha_nacimiento_check;
+alter table public.profiles add constraint profiles_fecha_nacimiento_check
+  check (fecha_nacimiento is null
+         or fecha_nacimiento between date '1900-01-01' and current_date);
+
+-- Edad cumplida a hoy (hora de Colombia).
+create or replace function public.edad_en(p_fecha date)
+returns int
+language sql stable set search_path = public as $$
+  select extract(year from age(
+    (now() at time zone 'America/Bogota')::date, p_fecha))::int
+$$;
+
+-- Edad y año salen siempre de la fecha. La fecha no la cambia el usuario
+-- (solo la pone si no la tenía); sí un administrador o el equipo KORULAB.
+create or replace function public._edad_desde_fecha() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op = 'UPDATE' and auth.uid() is not null
+     and old.fecha_nacimiento is not null
+     and new.fecha_nacimiento is distinct from old.fecha_nacimiento
+     and not (public.is_superadmin()
+              or (public.is_admin() and old.id <> auth.uid()
+                  and old.institucion_id = public.mi_institucion())) then
+    new.fecha_nacimiento := old.fecha_nacimiento;
+  end if;
+  if new.fecha_nacimiento is not null then
+    new.age := public.edad_en(new.fecha_nacimiento);
+    new.birth_year := extract(year from new.fecha_nacimiento)::int;
+  elsif tg_op = 'UPDATE' and auth.uid() is not null then
+    -- Sin fecha, la edad tampoco se escribe a mano.
+    new.age := old.age;
+    new.birth_year := old.birth_year;
+  end if;
+  return new;
+end $$;
+
+-- "zz_" para que corra después de guard_profile_update.
+drop trigger if exists zz_edad_desde_fecha on public.profiles;
+create trigger zz_edad_desde_fecha before insert or update on public.profiles
+  for each row execute function public._edad_desde_fecha();
+
+-- Pone al día la edad de la sesión (cambia en cada cumpleaños).
+create or replace function public.mi_edad_al_dia()
+returns int
+language sql security definer set search_path = public as $$
+  update public.profiles
+  set age = public.edad_en(fecha_nacimiento)
+  where id = auth.uid() and fecha_nacimiento is not null
+  returning age
+$$;
+
+-- Alta: además del código del curso, la fecha de nacimiento y el género.
+create or replace function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  uname text := lower(coalesce(new.raw_user_meta_data->>'username', ''));
+  g public.grupos;
+  v_fecha date;
+  v_genero text := new.raw_user_meta_data->>'gender';
+begin
+  if uname in ('koruadm', 'korucol') then
+    raise exception 'Nombre de usuario reservado';
+  end if;
+  select * into g from public.grupos
+  where codigo = public._normalizar_codigo(new.raw_user_meta_data->>'codigo_grupo')
+    and activo;
+  begin
+    v_fecha := (new.raw_user_meta_data->>'fecha_nacimiento')::date;
+  exception when others then
+    v_fecha := null;
+  end;
+  if v_fecha is not null
+     and (v_fecha < date '1900-01-01' or v_fecha > current_date) then
+    v_fecha := null;
+  end if;
+  if v_genero is null
+     or v_genero not in ('female', 'male', 'non_binary', 'unspecified') then
+    v_genero := null;
+  end if;
+
+  insert into public.profiles (id, username, institucion_id, fecha_nacimiento, gender)
+  values (new.id, uname, g.institucion_id, v_fecha, v_genero);
+  insert into public.profile_private (id, email) values (new.id, new.email);
+  if g.id is not null then
+    insert into public.grupo_miembros (grupo_id, user_id) values (g.id, new.id);
+  end if;
+  return new;
+end $$;
+
+-- Korublog del equipo KORULAB --------------------------------------------------
+
+-- Institución del contenido nuevo. Igual que en 20261215, y además: la
+-- respuesta del superadmin toma el colegio de la publicación.
+create or replace function public._poner_institucion() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  v_para text;
+begin
+  if tg_op = 'UPDATE' then
+    new.institucion_id := old.institucion_id;
+    return new;
+  end if;
+  if auth.uid() is null then
+    return new;
+  end if;
+  if not public.is_superadmin() then
+    new.institucion_id := public.mi_institucion();
+  elsif new.institucion_id is null and tg_table_name = 'messages' then
+    v_para := to_jsonb(new)->>'recipient_username';
+    if v_para is not null and v_para <> '*' then
+      select institucion_id into new.institucion_id
+      from public.profiles where username = v_para;
+    end if;
+  elsif new.institucion_id is null and tg_table_name = 'discussion_replies' then
+    select d.institucion_id into new.institucion_id
+    from public.discussion_spaces d
+    where d.id = (to_jsonb(new)->>'discussion_id')::bigint;
+  end if;
+  if new.institucion_id is null then
+    if public.is_superadmin() then
+      raise exception 'Elige el colegio al que va dirigido.';
+    end if;
+    raise exception 'Tu cuenta aún no pertenece a ningún colegio.';
+  end if;
+  return new;
+end $$;
+
+drop policy if exists spaces_select on public.discussion_spaces;
+create policy spaces_select on public.discussion_spaces for select to authenticated
+  using (institucion_id = public.mi_institucion() or public.is_superadmin());
+drop policy if exists spaces_update on public.discussion_spaces;
+create policy spaces_update on public.discussion_spaces for update to authenticated
+  using ((institucion_id = public.mi_institucion()
+          and (author_handle = public.my_username() or public.is_staff()))
+         or public.is_superadmin())
+  with check ((institucion_id = public.mi_institucion()
+               and (author_handle = public.my_username() or public.is_staff()))
+              or public.is_superadmin());
+drop policy if exists spaces_delete on public.discussion_spaces;
+create policy spaces_delete on public.discussion_spaces for delete to authenticated
+  using ((institucion_id = public.mi_institucion()
+          and (author_handle = public.my_username() or public.is_staff()))
+         or public.is_superadmin());
+
+drop policy if exists replies_select on public.discussion_replies;
+create policy replies_select on public.discussion_replies for select to authenticated
+  using (institucion_id = public.mi_institucion() or public.is_superadmin());
+drop policy if exists replies_insert on public.discussion_replies;
+create policy replies_insert on public.discussion_replies for insert to authenticated
+  with check (
+    author_handle = public.my_username()
+    and exists (select 1 from public.discussion_spaces d
+                where d.id = discussion_id
+                  and (d.institucion_id = public.mi_institucion()
+                       or public.is_superadmin()))
+  );
+drop policy if exists replies_update on public.discussion_replies;
+create policy replies_update on public.discussion_replies for update to authenticated
+  using ((institucion_id = public.mi_institucion()
+          and (author_handle = public.my_username() or public.is_staff()))
+         or public.is_superadmin())
+  with check ((institucion_id = public.mi_institucion()
+               and (author_handle = public.my_username() or public.is_staff()))
+              or public.is_superadmin());
+drop policy if exists replies_delete on public.discussion_replies;
+create policy replies_delete on public.discussion_replies for delete to authenticated
+  using ((institucion_id = public.mi_institucion()
+          and (author_handle = public.my_username() or public.is_staff()))
+         or public.is_superadmin());
+
+-- Bienvenida en cada colegio ------------------------------------------------
+
+create or replace function pg_temp.parchar(p_funcion text, p_busca text, p_pone text)
+returns void language plpgsql as $f$
+declare
+  cuerpo text := pg_get_functiondef(p_funcion::regprocedure);
+begin
+  if position(p_busca in cuerpo) = 0 then
+    raise exception 'No se encontró "%" en %', p_busca, p_funcion;
+  end if;
+  execute replace(cuerpo, p_busca, p_pone);
+end $f$;
+
+-- Copia en el colegio las publicaciones fijadas de koruadm que aún no
+-- tenga. El modelo es la del primer colegio que las tiene.
+create or replace function public._sembrar_korublog(p_inst bigint)
+returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  origen bigint;
+begin
+  select min(institucion_id) into origen
+  from public.discussion_spaces
+  where author_handle = 'koruadm' and is_pinned;
+  if origen is null or origen = p_inst then
+    return;
+  end if;
+  insert into public.discussion_spaces
+    (title, description, author, author_handle, is_pinned, institucion_id)
+  select d.title, d.description, d.author, d.author_handle, true, p_inst
+  from public.discussion_spaces d
+  where d.institucion_id = origen
+    and d.author_handle = 'koruadm' and d.is_pinned
+    and not exists (
+      select 1 from public.discussion_spaces x
+      where x.institucion_id = p_inst and x.author_handle = 'koruadm'
+        and x.title = d.title)
+  order by d.created_at;
+end $$;
+
+select pg_temp.parchar(
+  'public.crear_institucion(text)',
+  '  return jsonb_build_object(''id'', nueva',
+  '  perform public._sembrar_korublog(nueva);
+  return jsonb_build_object(''id'', nueva');
+
+-- El equipo KORULAB también fija publicaciones.
+select pg_temp.parchar(
+  'public.set_discussion_pinned(bigint, boolean)',
+  'if not public.is_admin() then',
+  'if not (public.is_admin() or public.is_superadmin()) then');
+select pg_temp.parchar(
+  'public.guard_discussion_pin_update()',
+  'and not public.is_admin() then',
+  'and not (public.is_admin() or public.is_superadmin()) then');
+
+-- Las cuentas del equipo KORULAB no son sociales: sin "Sobre mí".
+update public.profiles set bio = '', learning_goal = '' where superadmin;
+
+-- Los colegios que ya existen.
+select public._sembrar_korublog(id) from public.instituciones;
+
+revoke all on function public._sembrar_korublog(bigint) from public, anon, authenticated;
+
+-- Permisos ----------------------------------------------------------------
+
+revoke all on function public.edad_en(date) from public, anon;
+revoke all on function public._edad_desde_fecha() from public, anon, authenticated;
+revoke all on function public.mi_edad_al_dia() from public, anon;
+grant execute on function public.edad_en(date) to authenticated;
+grant execute on function public.mi_edad_al_dia() to authenticated;
+
+-- La guía de bienvenida de Koru sale una sola vez por cuenta.
+--
+-- Antes se recordaba solo en el teléfono (SharedPreferences): al reinstalar
+-- la app volvía a salir. Ahora queda en el perfil.
+
+alter table public.profiles
+  add column if not exists guia_koru_vista_en timestamptz;
+
+-- Las cuentas que ya existen ya la vieron.
+update public.profiles set guia_koru_vista_en = now()
+where guia_koru_vista_en is null;
+
+-- Marca la guía como vista. Devuelve true solo la primera vez, así que
+-- aunque se abra en dos teléfonos a la vez sale una sola vez.
+create or replace function public.marcar_guia_koru()
+returns boolean
+language sql security definer set search_path = public as $$
+  with marcada as (
+    update public.profiles set guia_koru_vista_en = now()
+    where id = auth.uid() and guia_koru_vista_en is null
+    returning 1
+  )
+  select exists (select 1 from marcada)
+$$;
+
+revoke all on function public.marcar_guia_koru() from public, anon;
+grant execute on function public.marcar_guia_koru() to authenticated;

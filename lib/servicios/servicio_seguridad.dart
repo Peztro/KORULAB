@@ -44,6 +44,7 @@ class ReporteModeracion {
     required this.reportadoNombre,
     required this.reportadoFoto,
     required this.vecesReportado,
+    this.colegio,
   });
 
   final int id;
@@ -58,6 +59,9 @@ class ReporteModeracion {
   final String reportante;
   final String reportado;
   final String reportadoNombre;
+
+  /// Colegio de quien reportó (lo usa el equipo KORULAB, que ve todos).
+  final String? colegio;
   final ImagenPerfil? reportadoFoto;
 
   /// Cuántas veces han reportado a esa persona en total.
@@ -90,6 +94,7 @@ class ReporteModeracion {
       ),
       reportadoFoto: ImagenPerfil.desde(f['reportado_foto']),
       vecesReportado: (f['veces_reportado'] as num?)?.toInt() ?? 1,
+      colegio: f['colegio'] as String?,
     );
   }
 }

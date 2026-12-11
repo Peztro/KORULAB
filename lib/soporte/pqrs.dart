@@ -106,7 +106,10 @@ class _SupportRequestPageState extends State<SupportRequestPage> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'Para el equipo de soporte (@koruadm)',
+                                  ServicioInstitucion.cursoActual.value == null
+                                      ? 'Para el equipo KORULAB'
+                                      : 'Para los profes de '
+                                            '${ServicioInstitucion.cursoActual.value!.nombre}',
                                   style: theme.textTheme.titleSmall?.copyWith(
                                     fontWeight: FontWeight.w800,
                                   ),
@@ -114,6 +117,7 @@ class _SupportRequestPageState extends State<SupportRequestPage> {
                                 const SizedBox(height: 2),
                                 Text(
                                   'De ${widget.displayName} · @${widget.username}\n'
+                                  '${ServicioInstitucion.cursoActual.value == null ? '' : 'Si no les corresponde, la pasan al equipo KORULAB.\n'}'
                                   'Te responderemos a $_email',
                                   style: theme.textTheme.bodySmall?.copyWith(
                                     color: theme.colorScheme.onSurfaceVariant,
@@ -326,6 +330,52 @@ class _SupportReviewPageState extends State<SupportReviewPage> {
     );
   }
 
+  Widget _dato(ThemeData theme, IconData icono, String texto) => Padding(
+    padding: const EdgeInsets.only(bottom: 4),
+    child: Row(
+      children: [
+        Icon(icono, size: 16, color: theme.colorScheme.onSurfaceVariant),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            texto,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Future<void> _escalar(int id) async {
+    final nota = await showDialog<String>(
+      context: context,
+      builder: (_) => const _ResolutionDialog(
+        titulo: 'Escalar al equipo KORULAB',
+        etiqueta: '¿Por qué la escalas?',
+        ayuda:
+            'El equipo KORULAB verá la PQRS, quién la envió, el colegio, el '
+            'curso y esta nota.',
+        boton: 'Escalar',
+      ),
+    );
+    if (nota == null) return;
+    try {
+      await DBService.escalarPqrs(id, nota);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('PQRS enviada al equipo KORULAB.')),
+      );
+      unawaited(_loadRequests(silent: true));
+    } on StateError catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
   Future<String?> _askResolutionMessage() {
     return showDialog<String>(
       context: context,
@@ -341,7 +391,11 @@ class _SupportReviewPageState extends State<SupportReviewPage> {
       child: Scaffold(
         backgroundColor: theme.colorScheme.surface,
         appBar: AppBar(
-          title: const Text('Revisión de PQRS'),
+          title: Text(
+            ServicioInstitucion.esSuperadmin
+                ? 'PQRS para KORULAB'
+                : 'PQRS de mis cursos',
+          ),
           bottom: const TabBar(
             tabs: [
               Tab(text: 'Activas'),
@@ -420,14 +474,39 @@ class _SupportReviewPageState extends State<SupportReviewPage> {
                 const SizedBox(height: 6),
                 Text('${request['category']} · $status'),
                 const SizedBox(height: 8),
-                Text(
-                  '${request['display_name']} · @${request['author_handle']}',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
+                _dato(
+                  theme,
+                  Icons.person_rounded,
+                  '${request['display_name']} · @${request['author_handle']}'
+                  '${request['rol_autor'] == null ? '' : ' · ${DBService.roleLabel(request['rol_autor'] as String)}'}',
                 ),
+                if (request['colegio'] != null || request['curso'] != null)
+                  _dato(
+                    theme,
+                    Icons.school_rounded,
+                    [?request['colegio'], ?request['curso']].join(' · '),
+                  ),
                 const SizedBox(height: 12),
                 Text(request['message'] as String),
+                if (request['escalada_por'] != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.secondaryContainer,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      'Escalada por el profe '
+                      '${request['escalada_por_nombre'] ?? request['escalada_por']}: '
+                      '${request['nota_escalado'] ?? ''}',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSecondaryContainer,
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 if (past)
                   Row(
@@ -448,7 +527,13 @@ class _SupportReviewPageState extends State<SupportReviewPage> {
                       ),
                     ],
                   )
-                else
+                else if (request['puedo_atender'] == false)
+                  _dato(
+                    theme,
+                    Icons.forward_to_inbox_rounded,
+                    'La escalaste al equipo KORULAB. Ellos la responderán.',
+                  )
+                else ...[
                   DropdownButtonFormField<String>(
                     key: ValueKey('support-status-$id-$status'),
                     initialValue: status,
@@ -473,6 +558,19 @@ class _SupportReviewPageState extends State<SupportReviewPage> {
                       }
                     },
                   ),
+                  // El profe del curso decide: la responde o la escala.
+                  if (request['nivel'] == 'profe') ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: OutlinedButton.icon(
+                        onPressed: () => _escalar(id),
+                        icon: const Icon(Icons.forward_to_inbox_rounded),
+                        label: const Text('Escalar al equipo KORULAB'),
+                      ),
+                    ),
+                  ],
+                ],
               ],
             ),
           ),
@@ -482,8 +580,20 @@ class _SupportReviewPageState extends State<SupportReviewPage> {
   }
 }
 
+/// Pide un texto de al menos 10 caracteres: la solución de la PQRS o, al
+/// escalarla, la nota para el equipo KORULAB.
 class _ResolutionDialog extends StatefulWidget {
-  const _ResolutionDialog();
+  const _ResolutionDialog({
+    this.titulo = '¿Cómo se resolvió?',
+    this.etiqueta = 'Escribe la respuesta que recibirá el usuario.',
+    this.ayuda,
+    this.boton = 'Enviar y resolver',
+  });
+
+  final String titulo;
+  final String etiqueta;
+  final String? ayuda;
+  final String boton;
 
   @override
   State<_ResolutionDialog> createState() => _ResolutionDialogState();
@@ -502,15 +612,17 @@ class _ResolutionDialogState extends State<_ResolutionDialog> {
   Widget build(BuildContext context) {
     final canSend = _controller.text.trim().length >= 10;
     return AlertDialog(
-      title: const Text('¿Cómo se resolvió?'),
+      title: Text(widget.titulo),
       content: TextField(
         controller: _controller,
         autofocus: true,
         minLines: 4,
         maxLines: 7,
-        maxLength: 1000,
-        decoration: const InputDecoration(
-          hintText: 'Escribe la respuesta que recibirá el usuario.',
+        maxLength: widget.ayuda == null ? 1000 : 500,
+        decoration: InputDecoration(
+          hintText: widget.etiqueta,
+          helperText: widget.ayuda,
+          helperMaxLines: 3,
         ),
         onChanged: (_) => setState(() {}),
       ),
@@ -523,7 +635,7 @@ class _ResolutionDialogState extends State<_ResolutionDialog> {
           onPressed: canSend
               ? () => Navigator.pop(context, _controller.text.trim())
               : null,
-          child: const Text('Enviar y resolver'),
+          child: Text(widget.boton),
         ),
       ],
     );

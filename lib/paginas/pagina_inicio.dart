@@ -18,6 +18,7 @@ import '../paginas/pagina_politica.dart';
 import '../servicios/servicio_privacidad.dart';
 import '../servicios/servicio_institucion.dart';
 import '../paginas/pagina_grupos.dart';
+import '../paginas/pagina_elegir_curso.dart';
 import '../paginas/pagina_panel_korulab.dart';
 import '../tema/tema_korulab.dart';
 import '../widgets/aviso_reciente.dart';
@@ -181,6 +182,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   ImagenPerfil? get _banner => _perfil?.banner;
   String _userRole = DBService.roleStudent;
   bool _isAdmin = false;
+
+  /// Equipo KORULAB: colegio cuyo Korublog está viendo y la lista.
+  int? _colegioKorublog;
+  List<ColegioResumen> _colegiosKorublog = [];
+
+  /// Fija, modera y borra en el Korublog (coordinador o equipo KORULAB).
+  bool get _moderaKorublog => _isAdmin || ServicioInstitucion.esSuperadmin;
   bool _isTeacher = false;
   final List<DiscussionSpace> _discussionSpaces = [
     DiscussionSpace(
@@ -219,6 +227,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _loadProfilePhoto();
     _loadUserProgress();
     _cargarPendientesMensajes();
+    // La edad cambia en cada cumpleaños.
+    unawaited(DBService.ponerEdadAlDia());
     _canalMensajes = ServicioChat.escuchar(
       'inicio-$_currentUsername',
       (_) => _cargarPendientesMensajes(),
@@ -295,8 +305,34 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   String get _currentDisplayName =>
       _displayName.trim().isEmpty ? _currentUsername : _displayName.trim();
 
+  void _cambiarColegioKorublog(int? id) {
+    if (id == null || id == _colegioKorublog) return;
+    setState(() {
+      _colegioKorublog = id;
+      _discussionSpaces.clear();
+    });
+    _loadDiscussionSpaces();
+  }
+
   Future<void> _loadDiscussionSpaces() async {
-    final storedSpaces = await DBService.getDiscussionSpaces();
+    // El equipo KORULAB ve el Korublog de un colegio a la vez.
+    if (ServicioInstitucion.esSuperadmin) {
+      if (_colegiosKorublog.isEmpty) {
+        final colegios = await ServicioInstitucion.colegios();
+        if (!mounted) return;
+        setState(() {
+          _colegiosKorublog = colegios;
+          _colegioKorublog ??= colegios.isEmpty ? null : colegios.first.id;
+        });
+      }
+      if (_colegioKorublog == null) {
+        if (mounted) setState(_discussionSpaces.clear);
+        return;
+      }
+    }
+    final storedSpaces = await DBService.getDiscussionSpaces(
+      institucion: ServicioInstitucion.esSuperadmin ? _colegioKorublog : null,
+    );
 
     final loadedSpaces = storedSpaces.map((space) {
       final replies = (space['replies'] as List<Map<String, dynamic>>)
@@ -496,22 +532,58 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       // Si cerró sesión desde la política, no hay nada más que mostrar.
       if (!mounted || aceptada != true) return false;
     }
-    if (!DBService.debeCambiarContrasena) return true;
-    // Espera a que termine de pintarse el inicio antes de navegar.
-    await WidgetsBinding.instance.endOfFrame;
-    if (!mounted) return false;
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        fullscreenDialog: true,
-        builder: (_) => const NuevaContrasenaPage(),
-      ),
-    );
+    if (DBService.debeCambiarContrasena) {
+      // Espera a que termine de pintarse el inicio antes de navegar.
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return false;
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (_) => const NuevaContrasenaPage(),
+        ),
+      );
+      if (!mounted) return false;
+    }
+    await _elegirCursoAlEntrar();
     return mounted;
   }
+
+  /// Estudiante con varios cursos: lo primero es elegir en cuál entra.
+  /// Con uno solo, ese queda de una vez.
+  Future<void> _elegirCursoAlEntrar() async {
+    if (ServicioInstitucion.esSuperadmin) return;
+    try {
+      final rol = await DBService.getUserRole(_currentUsername);
+      if (rol != DBService.roleStudent) return;
+      final cursos = await ServicioInstitucion.misCursos();
+      await ServicioInstitucion.recuperarCurso(_currentUsername, cursos);
+      if (cursos.length < 2 || !mounted) return;
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      await Navigator.of(context).push<Grupo>(
+        MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (_) =>
+              PaginaElegirCurso(username: _currentUsername, obligatorio: true),
+        ),
+      );
+    } catch (e) {
+      // Sin conexión no se bloquea la entrada: se queda el último curso.
+      debugPrint('No se pudo elegir el curso: $e');
+    }
+  }
+
+  Future<void> _cambiarCurso() => Navigator.of(context).push<Grupo>(
+    MaterialPageRoute(
+      builder: (_) => PaginaElegirCurso(username: _currentUsername),
+    ),
+  );
 
   /// Guía de la primera vez y saludo de Koru, después de la entrada.
   Future<void> _bienvenidaDeKoru() async {
     if (!await _entradaLista.future || !mounted) return;
+    // La guía es para estudiantes; korucol tiene ese rol pero es del equipo.
+    if (ServicioInstitucion.esSuperadmin) return;
     await MascotaGuia.mostrarSiEsPrimeraVez(context, _currentUsername);
     if (mounted) _saludoDeKoru();
   }
@@ -584,9 +656,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
     if (!mounted || enviado != true) return;
     unawaited(_avisoKey.currentState?.recargar());
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Aviso publicado para todos los usuarios.')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Aviso publicado.')));
   }
 
   /// Solicitudes de amistad recibidas (punto en la foto de la barra).
@@ -599,7 +671,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   int _reportesPendientes = 0;
 
   Future<void> _cargarReportesPendientes() async {
-    if (_role != DBService.roleTeacher && _role != DBService.roleAdmin) return;
+    if (_role != DBService.roleTeacher &&
+        _role != DBService.roleAdmin &&
+        !ServicioInstitucion.esSuperadmin) {
+      return;
+    }
     final n = await ServicioSeguridad.pendientes();
     if (mounted) setState(() => _reportesPendientes = n);
   }
@@ -608,7 +684,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// inicio se vuelve a abrir al unirse).
   Future<bool> _revisarInstitucion() async {
     try {
-      if (await ServicioInstitucion.cargar()) return true;
+      if (await ServicioInstitucion.cargar()) {
+        // Puede ser del equipo KORULAB: cambia la consola y los reportes.
+        if (mounted) setState(() {});
+        unawaited(_cargarReportesPendientes());
+        if (ServicioInstitucion.esSuperadmin) {
+          unawaited(_loadDiscussionSpaces());
+        }
+        return true;
+      }
     } catch (e) {
       // Sin conexión no se bloquea: se revisa la próxima vez.
       debugPrint('No se pudo cargar la institución: $e');
@@ -720,15 +804,45 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _openCreateCourse() async {
+    int? nueva;
     final created = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
-        builder: (_) => TeacherCourseEditorPage(username: _currentUsername),
+        builder: (_) => TeacherCourseEditorPage(
+          username: _currentUsername,
+          alCrear: (id) => nueva = id,
+        ),
       ),
     );
     if (!mounted || created != true) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Unidad publicada en Ruta Eko.')),
+    // Justo al publicarla, ofrece asignarla a uno o varios cursos.
+    final asignar = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.assignment_rounded),
+        title: const Text('Unidad publicada en Ruta Eko'),
+        content: const Text(
+          '¿Quieres asignarla ya como tarea a uno o varios de tus cursos?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Ahora no'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Asignar a cursos'),
+          ),
+        ],
+      ),
+    );
+    if (asignar != true || !mounted) return;
+    await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            EditorTarea(username: _currentUsername, unidadInicial: nueva),
+      ),
     );
   }
 
@@ -883,8 +997,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final theme = Theme.of(context);
     final isAdmin = _role == DBService.roleAdmin;
     final isTeacher = _role == DBService.roleTeacher;
-    final isStudent = _role == DBService.roleStudent;
-    final destinations = isAdmin
+    // El equipo KORULAB no es de ningún colegio: su consola y el Korublog
+    // del colegio que elija (como el coordinador).
+    final superadmin = ServicioInstitucion.esSuperadmin;
+    final isStudent = _role == DBService.roleStudent && !superadmin;
+    final destinations = isAdmin || superadmin
         ? const [
             NavigationDestination(
               icon: Icon(Icons.admin_panel_settings_outlined),
@@ -1013,6 +1130,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         ],
                       ),
               )
+            : superadmin
+            ? _selectedIndex == 0
+                  ? _buildConsolaKorulab(theme)
+                  : _buildKorublogSection(theme)
             : isAdmin
             ? _selectedIndex == 0
                   ? _buildAdminDashboard(theme)

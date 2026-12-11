@@ -43,8 +43,14 @@ Deno.serve(async (req) => {
   if (!userData.user) return json({ error: 'No autenticado' }, 401);
 
   const { data: me } = await admin
-    .from('profiles').select('id, role').eq('id', userData.user.id).single();
-  if (me?.role !== 'teacher' && me?.role !== 'admin') {
+    .from('profiles')
+    .select('id, role, superadmin, institucion_id')
+    .eq('id', userData.user.id)
+    .single();
+  // El equipo KORULAB (superadmin) actúa como administrador en todos los
+  // colegios; los demás, solo en el suyo.
+  const esAdmin = me?.superadmin === true || me?.role === 'admin';
+  if (!me || (!esAdmin && me.role !== 'teacher')) {
     return json(
       { error: 'Solo profesores y administradores pueden restablecer contraseñas.' },
       403,
@@ -60,22 +66,28 @@ Deno.serve(async (req) => {
 
   const { data: target } = await admin
     .from('profiles')
-    .select('id, role')
+    .select('id, role, superadmin, institucion_id')
     .eq('username', String(body.username ?? '').toLowerCase())
     .single();
-  if (!target) return json({ error: 'No se encontró la cuenta.' }, 404);
+  if (
+    !target ||
+    (me.superadmin !== true && target.institucion_id !== me.institucion_id)
+  ) {
+    return json({ error: 'No se encontró la cuenta.' }, 404);
+  }
   if (target.id === me.id) {
     return json({ error: 'Cambia tu propia contraseña desde Ajustes.' }, 400);
   }
 
-  const permitido =
-    me.role === 'admin'
+  const permitido = target.superadmin !== true && (
+    esAdmin
       ? target.role === 'student' || target.role === 'teacher'
-      : target.role === 'student';
+      : target.role === 'student'
+  );
   if (!permitido) {
     return json(
       {
-        error: me.role === 'admin'
+        error: esAdmin
           ? 'No se puede restablecer la contraseña de otro administrador.'
           : 'Los profesores solo pueden restablecer contraseñas de estudiantes.',
       },

@@ -4,23 +4,37 @@ import 'package:flutter/services.dart';
 import '../cursos_docentes.dart';
 import '../modelos/modelos_curso.dart';
 import '../servicio_bd.dart';
+import '../servicios/servicio_institucion.dart';
 import '../servicios/servicio_tareas.dart';
 import '../tema/tema_korulab.dart';
 import '../widgets/boton_inicio.dart';
 import '../widgets/ui_koru.dart';
 import 'pagina_tareas.dart';
 
-/// Elige una unidad para ver su panel.
+/// Elige un curso y una unidad para ver su panel. El profe ve solo sus
+/// cursos; el administrador, todos los del colegio.
 class PaginaPanelCursos extends StatefulWidget {
-  const PaginaPanelCursos({super.key});
+  const PaginaPanelCursos({super.key, required this.username});
+
+  final String username;
 
   @override
   State<PaginaPanelCursos> createState() => _PaginaPanelCursosState();
 }
 
 class _PaginaPanelCursosState extends State<PaginaPanelCursos> {
-  late Future<List<Map<String, dynamic>>> _futuro =
-      DBService.getTeacherCourses();
+  late Future<(List<Grupo>, List<Map<String, dynamic>>)> _futuro = _cargar();
+  int? _grupoId;
+
+  Future<(List<Grupo>, List<Map<String, dynamic>>)> _cargar() async {
+    final esAdmin = await DBService.isAdmin(widget.username);
+    final grupos = [
+      for (final g in await ServicioInstitucion.misGrupos())
+        if (g.activo && (esAdmin || g.soyMiembro)) g,
+    ];
+    final unidades = await DBService.getTeacherCourses();
+    return (grupos, unidades);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -29,7 +43,7 @@ class _PaginaPanelCursosState extends State<PaginaPanelCursos> {
         title: const Text('Avance por unidad'),
         actions: const [BotonInicio()],
       ),
-      body: FutureBuilder<List<Map<String, dynamic>>>(
+      body: FutureBuilder<(List<Grupo>, List<Map<String, dynamic>>)>(
         future: _futuro,
         builder: (context, snap) {
           if (snap.connectionState != ConnectionState.done) {
@@ -38,23 +52,56 @@ class _PaginaPanelCursosState extends State<PaginaPanelCursos> {
           if (snap.hasError) {
             return Center(
               child: TextButton.icon(
-                onPressed: () =>
-                    setState(() => _futuro = DBService.getTeacherCourses()),
+                onPressed: () => setState(() => _futuro = _cargar()),
                 icon: const Icon(Icons.refresh_rounded),
                 label: const Text('No se pudo cargar. Reintentar'),
               ),
             );
           }
-          final filas = snap.data ?? const [];
-          if (filas.isEmpty) {
-            return const Center(child: Text('Aún no hay unidades.'));
+          final (grupos, filas) = snap.data!;
+          if (grupos.isEmpty) {
+            return const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'Aún no estás en ningún curso. Pídele al coordinador de tu '
+                  'colegio que te agregue.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            );
           }
+          final grupo =
+              grupos.where((g) => g.id == _grupoId).firstOrNull ?? grupos.first;
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
             children: [
+              DropdownButtonFormField<int>(
+                initialValue: grupo.id,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Curso',
+                  prefixIcon: Icon(Icons.groups_rounded),
+                ),
+                items: [
+                  for (final g in grupos)
+                    DropdownMenuItem(
+                      value: g.id,
+                      child: Text(
+                        '${g.nombre} (${g.estudiantes})',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _grupoId = v),
+              ),
+              const SizedBox(height: 12),
               Text(
-                'Elige una unidad para ver el avance de tus estudiantes y '
-                'las preguntas que más se les dificultan.',
+                filas.isEmpty
+                    ? 'Aún no hay unidades.'
+                    : 'Elige una unidad para ver el avance de los estudiantes '
+                          'de ${grupo.nombre} y las preguntas que más se les '
+                          'dificultan.',
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
               const SizedBox(height: 12),
@@ -71,7 +118,11 @@ class _PaginaPanelCursosState extends State<PaginaPanelCursos> {
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(
-                        builder: (_) => PanelCurso(curso: courseFromRow(fila)),
+                        builder: (_) => PanelCurso.deUnidad(
+                          curso: courseFromRow(fila),
+                          grupoId: grupo.id,
+                          nombreGrupo: grupo.nombre,
+                        ),
                       ),
                     ),
                   ),
@@ -91,12 +142,45 @@ enum _Estado { completo, tarde, enCurso, sinEmpezar, atrasado }
 class PanelCurso extends StatefulWidget {
   const PanelCurso({
     super.key,
-    required this.curso,
+    required this.titulo,
+    required this.referencias,
+    this.etiqueta = 'Unidad',
+    this.grupoId,
+    this.nombreGrupo,
     this.fechaLimite,
     this.tituloTarea,
   });
 
-  final Course curso;
+  /// Panel de una unidad de Ruta Eko.
+  PanelCurso.deUnidad({
+    Key? key,
+    required Course curso,
+    int? grupoId,
+    String? nombreGrupo,
+    DateTime? fechaLimite,
+    String? tituloTarea,
+  }) : this(
+         key: key,
+         titulo: curso.title,
+         referencias: ServicioTareas.referencias(curso),
+         grupoId: grupoId,
+         nombreGrupo: nombreGrupo,
+         fechaLimite: fechaLimite,
+         tituloTarea: tituloTarea,
+       );
+
+  /// Nombre de la unidad o lección.
+  final String titulo;
+
+  /// Actividades que cuentan (las referencias que guarda el servidor).
+  final List<String> referencias;
+
+  /// "Unidad" o "Lección".
+  final String etiqueta;
+
+  /// Solo los estudiantes de este curso (null = todo el colegio).
+  final int? grupoId;
+  final String? nombreGrupo;
 
   /// Si viene de una tarea, se marca quién entregó a tiempo.
   final DateTime? fechaLimite;
@@ -107,13 +191,18 @@ class PanelCurso extends StatefulWidget {
 }
 
 class _PanelCursoState extends State<PanelCurso> {
-  late Future<List<AvanceEstudiante>> _avance = ServicioTareas.avanceCurso(
-    widget.curso,
-  );
-  late Future<List<PreguntaDificil>> _preguntas =
-      ServicioTareas.preguntasDificiles(widget.curso);
+  late Future<List<AvanceEstudiante>> _avance = _cargarAvance();
+  late Future<List<PreguntaDificil>> _preguntas = _cargarPreguntas();
 
-  int get _total => widget.curso.activities.length;
+  Future<List<AvanceEstudiante>> _cargarAvance() =>
+      ServicioTareas.avance(widget.referencias, grupo: widget.grupoId);
+  Future<List<PreguntaDificil>> _cargarPreguntas() =>
+      ServicioTareas.preguntasDificiles(
+        widget.referencias,
+        grupo: widget.grupoId,
+      );
+
+  int get _total => widget.referencias.length;
 
   _Estado _estado(AvanceEstudiante a) {
     final limite = widget.fechaLimite;
@@ -153,8 +242,8 @@ class _PanelCursoState extends State<PanelCurso> {
 
   Future<void> _recargar() async {
     setState(() {
-      _avance = ServicioTareas.avanceCurso(widget.curso);
-      _preguntas = ServicioTareas.preguntasDificiles(widget.curso);
+      _avance = _cargarAvance();
+      _preguntas = _cargarPreguntas();
     });
     await Future.wait([_avance, _preguntas]);
   }
@@ -220,7 +309,7 @@ class _PanelCursoState extends State<PanelCurso> {
       length: 2,
       child: Scaffold(
         appBar: AppBar(
-          title: Text(widget.tituloTarea ?? widget.curso.title),
+          title: Text(widget.tituloTarea ?? widget.titulo),
           actions: [
             IconButton(
               tooltip: 'Copiar informe (CSV)',
@@ -268,12 +357,16 @@ class _PanelCursoState extends State<PanelCurso> {
                   return ListView(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
                     children: [
-                      if (widget.fechaLimite != null)
-                        Text(
-                          'Unidad: ${widget.curso.title} · Entrega: '
-                          '${fechaCorta(widget.fechaLimite!)}',
-                          style: theme.textTheme.bodyMedium,
-                        ),
+                      Text(
+                        [
+                          '${widget.etiqueta}: ${widget.titulo}',
+                          if (widget.nombreGrupo != null)
+                            'Curso: ${widget.nombreGrupo}',
+                          if (widget.fechaLimite != null)
+                            'Entrega: ${fechaCorta(widget.fechaLimite!)}',
+                        ].join(' · '),
+                        style: theme.textTheme.bodyMedium,
+                      ),
                       const SizedBox(height: 8),
                       Wrap(
                         spacing: 8,

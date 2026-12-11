@@ -371,16 +371,27 @@ async function avisoDeRetoResuelto(id: number): Promise<Aviso | null> {
 async function avisoDeTarea(id: number): Promise<Aviso | null> {
   const { data: t } = await admin
     .from('tareas')
-    .select('profesor_username, titulo, fecha_limite, creado, institucion_id')
+    .select('profesor_username, titulo, fecha_limite, creado, institucion_id, grupo_id')
     .eq('id', id)
     .maybeSingle();
   if (!t || !reciente(t.creado) || t.institucion_id == null) return null;
-  // Solo a los estudiantes del colegio de la tarea.
-  const { data: estudiantes } = await admin
+  // A los estudiantes del curso de la tarea (las antiguas, sin curso, a
+  // todo el colegio).
+  let consulta = admin
     .from('profiles')
     .select('id')
     .eq('role', 'student')
     .eq('institucion_id', t.institucion_id);
+  if (t.grupo_id != null) {
+    const { data: miembros } = await admin
+      .from('grupo_miembros')
+      .select('user_id')
+      .eq('grupo_id', t.grupo_id);
+    const ids = (miembros ?? []).map((m) => m.user_id as string);
+    if (ids.length === 0) return null;
+    consulta = consulta.in('id', ids);
+  }
+  const { data: estudiantes } = await consulta;
   const limite = new Date(`${t.fecha_limite}T12:00:00`).toLocaleDateString(
     'es-CO',
     { weekday: 'long', day: 'numeric', month: 'long' },

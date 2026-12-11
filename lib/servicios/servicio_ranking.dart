@@ -95,15 +95,16 @@ abstract final class ServicioRanking {
     }
   }
 
-  /// Los mejores estudiantes del juego, más tu puesto si no estás entre
-  /// ellos (al final de la lista).
+  /// Los mejores estudiantes del juego en el colegio o, con [grupo], en
+  /// ese curso, más tu puesto si no estás entre ellos (al final).
   static Future<List<PuestoRanking>> ranking(
     JuegoDiverKoru juego, {
     int limite = 10,
+    int? grupo,
   }) async {
     final filas = await _db.rpc(
       'ranking_diverkoru',
-      params: {'p_juego': juego.clave, 'p_limite': limite},
+      params: {'p_juego': juego.clave, 'p_limite': limite, 'p_grupo': grupo},
     );
     return [
       for (final fila in (filas as List).cast<Map<String, dynamic>>())

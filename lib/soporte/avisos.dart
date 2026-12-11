@@ -235,6 +235,29 @@ class _BroadcastMessagePageState extends State<BroadcastMessagePage> {
   final _messageController = TextEditingController();
   bool _isSending = false;
 
+  /// El equipo KORULAB no tiene colegio: elige a cuál va el aviso.
+  final bool _eligeColegio = ServicioInstitucion.esSuperadmin;
+  List<ColegioResumen>? _colegios;
+  int? _colegio;
+  String? _errorColegios;
+
+  Future<void> _cargarColegios() async {
+    try {
+      final lista = await ServicioInstitucion.colegios();
+      if (!mounted) return;
+      setState(() {
+        _colegios = lista;
+        _errorColegios = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _errorColegios = 'No se pudieron cargar los colegios.');
+    }
+  }
+
+  String? get _nombreColegio =>
+      _colegios?.where((c) => c.id == _colegio).firstOrNull?.nombre;
+
   @override
   void dispose() {
     _titleController.dispose();
@@ -250,6 +273,7 @@ class _BroadcastMessagePageState extends State<BroadcastMessagePage> {
         senderUsername: widget.senderUsername,
         title: _titleController.text,
         message: _messageController.text,
+        institucion: _eligeColegio ? _colegio : null,
       );
       if (mounted) Navigator.pop(context, true);
     } catch (error) {
@@ -270,6 +294,7 @@ class _BroadcastMessagePageState extends State<BroadcastMessagePage> {
     super.initState();
     _titleController.addListener(() => setState(() {}));
     _messageController.addListener(() => setState(() {}));
+    if (_eligeColegio) _cargarColegios();
   }
 
   @override
@@ -298,7 +323,13 @@ class _BroadcastMessagePageState extends State<BroadcastMessagePage> {
                     ),
                   )
                 : const Icon(Icons.campaign_rounded),
-            label: Text(_isSending ? 'Publicando...' : 'Publicar para todos'),
+            label: Text(
+              _isSending
+                  ? 'Publicando...'
+                  : _eligeColegio
+                  ? 'Publicar en ${_nombreColegio ?? 'el colegio'}'
+                  : 'Publicar para todos',
+            ),
           ),
         ),
       ),
@@ -320,9 +351,9 @@ class _BroadcastMessagePageState extends State<BroadcastMessagePage> {
                     const SizedBox(width: 14),
                     Expanded(
                       child: Text(
-                        'Lo verán todos los usuarios: en Mensajes → Avisos, '
-                        'como tarjeta en su pantalla de inicio y con una '
-                        'notificación.',
+                        '${_eligeColegio ? 'Lo verán todos en el colegio que elijas' : 'Lo verán todos en tu colegio'}: '
+                        'en Mensajes → Avisos, como tarjeta en su pantalla de '
+                        'inicio y con una notificación.',
                         style: theme.textTheme.bodyMedium,
                       ),
                     ),
@@ -331,6 +362,42 @@ class _BroadcastMessagePageState extends State<BroadcastMessagePage> {
               ),
             ),
             const SizedBox(height: 16),
+            if (_eligeColegio) ...[
+              if (_errorColegios != null)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.error_outline_rounded),
+                  title: Text(_errorColegios!),
+                  trailing: TextButton(
+                    onPressed: _cargarColegios,
+                    child: const Text('Reintentar'),
+                  ),
+                )
+              else if (_colegios == null)
+                const LinearProgressIndicator()
+              else
+                DropdownButtonFormField<int>(
+                  initialValue: _colegio,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Colegio',
+                    prefixIcon: Icon(Icons.school_rounded),
+                  ),
+                  items: [
+                    for (final c in _colegios!)
+                      DropdownMenuItem(
+                        value: c.id,
+                        child: Text(c.nombre, overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: _isSending
+                      ? null
+                      : (v) => setState(() => _colegio = v),
+                  validator: (v) =>
+                      v == null ? 'Elige a qué colegio va el aviso.' : null,
+                ),
+              const SizedBox(height: 12),
+            ],
             TextFormField(
               controller: _titleController,
               enabled: !_isSending,

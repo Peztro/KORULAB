@@ -20,6 +20,8 @@ import 'paginas/pagina_bloqueados.dart';
 import 'servicios/servicio_sonidos.dart';
 import 'servicios/servicio_privacidad.dart';
 import 'servicios/servicio_push.dart';
+import 'servicios/servicio_institucion.dart';
+import 'modelos/cuentas_por_colegio.dart';
 import 'servicios/sesion_actual.dart';
 import 'paginas/pagina_politica.dart';
 

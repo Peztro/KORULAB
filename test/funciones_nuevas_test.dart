@@ -175,6 +175,39 @@ void main() {
     expect(t.diasRestantes(DateTime(2026, 12, 12)), -2);
   });
 
+  test('tarea de una lección para un curso', () {
+    final t = Tarea.desdeFila({
+      'id': 2,
+      'profesor_username': 'p.yuli',
+      'curso_id': null,
+      'leccion_id': 7,
+      'grupo_id': 901,
+      'titulo': 'Leer',
+      'fecha_limite': '2026-12-10',
+    });
+    expect(t.cursoId, isNull);
+    expect(t.leccionId, 7);
+    expect(t.grupoId, 901);
+
+    final leccion = TareaConCurso(
+      tarea: t,
+      curso: null,
+      fila: null,
+      leccion: const {'id': 7, 'title': 'El agua', 'destination': 'korucol'},
+    );
+    expect(leccion.existe, isTrue);
+    expect(leccion.esLeccion, isTrue);
+    expect(leccion.tipo, 'Ekonsejo');
+    expect(leccion.nombre, 'El agua');
+    expect(leccion.referencias, ['teacher:7']);
+    expect(leccion.total, 1);
+
+    final borrada = TareaConCurso(tarea: t, curso: null, fila: null);
+    expect(borrada.existe, isFalse);
+    expect(borrada.nombre, 'Contenido eliminado');
+    expect(borrada.total, 0);
+  });
+
   testWidgets('la franja aparece sin conexión y avisa al volver', (
     tester,
   ) async {

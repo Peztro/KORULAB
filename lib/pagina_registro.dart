@@ -4,6 +4,7 @@ import 'servicio_bd.dart';
 import 'paginas/pagina_politica.dart';
 import 'servicios/servicio_privacidad.dart';
 import 'servicios/servicio_institucion.dart';
+import 'modelos/datos_personales.dart';
 
 class RegisterPage extends StatefulWidget {
   const RegisterPage({super.key});
@@ -22,6 +23,13 @@ class _RegisterPageState extends State<RegisterPage> {
   bool _obscureConfirmPassword = true;
   bool _isLoading = false;
   bool _aceptaPolitica = false;
+  DateTime? _nacimiento;
+  String? _genero;
+
+  Future<void> _elegirNacimiento() async {
+    final fecha = await elegirFechaNacimiento(context, inicial: _nacimiento);
+    if (fecha != null) setState(() => _nacimiento = fecha);
+  }
 
   Future<void> _register() async {
     final username = DBService.normalizeUsername(_usernameController.text);
@@ -54,6 +62,19 @@ class _RegisterPageState extends State<RegisterPage> {
 
     if (password != confirmPassword) {
       _showSnackBar('Las contraseñas no coinciden');
+      return;
+    }
+
+    if (_nacimiento == null) {
+      _showSnackBar('Elige tu fecha de nacimiento');
+      return;
+    }
+    if (!edadValida(_nacimiento!)) {
+      _showSnackBar('Revisa tu fecha de nacimiento');
+      return;
+    }
+    if (_genero == null) {
+      _showSnackBar('Elige tu género');
       return;
     }
 
@@ -102,6 +123,8 @@ class _RegisterPageState extends State<RegisterPage> {
         email: email,
         password: password,
         codigoGrupo: codigo,
+        fechaNacimiento: _nacimiento,
+        genero: _genero,
       );
 
       if (success) {
@@ -217,6 +240,42 @@ class _RegisterPageState extends State<RegisterPage> {
                 prefixText: '@',
                 prefixIcon: Icon(Icons.person_outline_rounded),
               ),
+            ),
+            const SizedBox(height: 14),
+            // La edad sale de la fecha y no se puede cambiar después.
+            InkWell(
+              onTap: _isLoading ? null : _elegirNacimiento,
+              borderRadius: BorderRadius.circular(12),
+              child: InputDecorator(
+                decoration: InputDecoration(
+                  labelText: 'Fecha de nacimiento',
+                  helperText: _nacimiento == null
+                      ? 'Con ella se calcula tu edad. No se puede cambiar después.'
+                      : 'Tienes ${edadEn(_nacimiento!)} años. No se puede cambiar después.',
+                  prefixIcon: const Icon(Icons.cake_outlined),
+                  enabled: !_isLoading,
+                ),
+                child: Text(
+                  _nacimiento == null
+                      ? 'Elegir fecha'
+                      : fechaLarga(_nacimiento!),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            DropdownButtonFormField<String>(
+              initialValue: _genero,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Género',
+                helperText: 'Lo puedes cambiar cuando quieras en tu perfil.',
+                prefixIcon: Icon(Icons.wc_outlined),
+              ),
+              items: [
+                for (final e in opcionesGenero.entries)
+                  DropdownMenuItem(value: e.key, child: Text(e.value)),
+              ],
+              onChanged: _isLoading ? null : (v) => setState(() => _genero = v),
             ),
             const SizedBox(height: 14),
             TextField(

@@ -9,7 +9,8 @@ extension _TablerosInicio on _HomePageState {
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
       children: [
         _buildWelcomeHero(theme),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
+        _franjaCurso(theme),
         _avisoReciente(),
         // Lo primero que se ve: qué hacer ahora, con tus datos.
         const SectionTitle('¿Qué hacemos hoy?'),
@@ -23,6 +24,48 @@ extension _TablerosInicio on _HomePageState {
         // El progreso es para consultar: va después y empieza plegado.
         ProgressCard(username: _currentUsername),
       ],
+    );
+  }
+
+  /// Curso en el que está el estudiante, con un toque para cambiarlo.
+  Widget _franjaCurso(ThemeData theme) {
+    return ValueListenableBuilder<Grupo?>(
+      valueListenable: ServicioInstitucion.cursoActual,
+      builder: (context, curso, _) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Material(
+          color: theme.colorScheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(KoruRadius.m),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(KoruRadius.m),
+            onTap: _cambiarCurso,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(
+                children: [
+                  Icon(Icons.groups_rounded, color: context.koru.hoja),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      curso == null
+                          ? 'Elige tu curso'
+                          : 'Curso: ${curso.nombre}',
+                      style: theme.textTheme.titleSmall,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  Text(
+                    'Cambiar',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -225,21 +268,6 @@ extension _TablerosInicio on _HomePageState {
     onTap: _abrirModeracion,
   );
 
-  /// Solo para las cuentas del equipo KORULAB (superadmins).
-  List<Widget> _seccionKorulab(ThemeData theme) => [
-    if (ServicioInstitucion.esSuperadmin) ...[
-      const SectionTitle('Equipo KORULAB'),
-      _buildRoleDashboardAction(
-        theme: theme,
-        title: 'Panel KORULAB',
-        description: 'Crea colegios, sus cursos y nombra administradores.',
-        icon: Icons.school_rounded,
-        color: context.koru.agua,
-        onTap: _abrirPanelKorulab,
-      ),
-    ],
-  ];
-
   /// Un solo botón para crear contenido; las opciones salen en una hoja.
   Future<void> _elegirContenidoNuevo() async {
     final koru = context.koru;
@@ -337,9 +365,11 @@ extension _TablerosInicio on _HomePageState {
               'Cómo va cada estudiante y qué preguntas más falla el grupo.',
           icon: Icons.insights_rounded,
           color: context.koru.agua,
-          onTap: () => Navigator.of(
-            context,
-          ).push(MaterialPageRoute(builder: (_) => const PaginaPanelCursos())),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => PaginaPanelCursos(username: _currentUsername),
+            ),
+          ),
         ),
         _accionPerfiles(theme, puedeEliminar: false),
         const SectionTitle('Contenido'),
@@ -353,7 +383,15 @@ extension _TablerosInicio on _HomePageState {
         ),
         const SectionTitle('Convivencia'),
         _accionModeracion(theme),
-        ..._seccionKorulab(theme),
+        _buildRoleDashboardAction(
+          theme: theme,
+          title: 'PQRS de mis cursos',
+          description:
+              'Respóndelas tú o escálalas al equipo KORULAB si no te corresponden.',
+          icon: Icons.inbox_rounded,
+          color: context.koru.tierra,
+          onTap: _openSupportReview,
+        ),
       ],
     );
   }
@@ -372,7 +410,6 @@ extension _TablerosInicio on _HomePageState {
           ),
         ),
         _avisoReciente(),
-        ..._seccionKorulab(theme),
         const SectionTitle('Mi colegio'),
         _accionCursos(theme, puedeCrear: true),
         _buildRoleDashboardAction(
@@ -394,10 +431,62 @@ extension _TablerosInicio on _HomePageState {
           onTap: _publicarAviso,
         ),
         _accionModeracion(theme),
+      ],
+    );
+  }
+
+  /// Consola del equipo KORULAB (superadmins). No son de ningún colegio:
+  /// administran todos, sea cual sea su rol (korucol es "estudiante").
+  Widget _buildConsolaKorulab(ThemeData theme) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      children: [
+        const PageHeader(
+          title: 'Consola KORULAB',
+          subtitle: 'Colegios, cursos y cuentas de toda la plataforma.',
+        ),
+        const SectionTitle('Colegios'),
+        _buildRoleDashboardAction(
+          theme: theme,
+          title: 'Colegios y cursos',
+          description: 'Crea colegios, sus cursos y nombra administradores.',
+          icon: Icons.school_rounded,
+          color: context.koru.hoja,
+          onTap: _abrirPanelKorulab,
+        ),
+        _buildRoleDashboardAction(
+          theme: theme,
+          title: 'Cuentas y roles',
+          description: 'Las cuentas de cada colegio, por curso.',
+          icon: Icons.manage_accounts_rounded,
+          color: context.koru.agua,
+          onTap: _openRoleManagement,
+        ),
+        const SectionTitle('Comunicación'),
+        _buildRoleDashboardAction(
+          theme: theme,
+          title: 'Publicar aviso',
+          description: 'Un comunicado para el colegio que elijas.',
+          icon: Icons.campaign_rounded,
+          color: context.koru.oro,
+          onTap: _publicarAviso,
+        ),
+        _buildRoleDashboardAction(
+          theme: theme,
+          title: 'Moderación',
+          description: _reportesPendientes > 0
+              ? 'Reportes por revisar en los colegios.'
+              : 'Reportes de chats y Korublog de todos los colegios.',
+          icon: Icons.shield_rounded,
+          color: context.koru.fuego,
+          contador: _reportesPendientes,
+          onTap: _abrirModeracion,
+        ),
         _buildRoleDashboardAction(
           theme: theme,
           title: 'PQRS',
-          description: 'Solicitudes de ayuda recibidas y su estado.',
+          description:
+              'Las que escalan los profes y las de profes y coordinadores.',
           icon: Icons.inbox_rounded,
           color: context.koru.tierra,
           onTap: _openSupportReview,
