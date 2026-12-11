@@ -1,11 +1,20 @@
 # Guía para profes
 
 Todo esto se hace desde la pestaña **Panel**, que es la primera para las
-cuentas con rol de profe.
+cuentas con rol de profe. Está ordenada en tres bloques:
+
+- **Mis estudiantes**: Cursos y códigos, Tareas, Avance por unidad y
+  Perfiles de estudiantes.
+- **Contenido**: *Crear contenido* (unidad o lección de Ruta Eko, o un
+  Ekonsejo).
+- **Convivencia**: Moderación, con el número de reportes por revisar.
+
+El menú lateral (tu foto, arriba a la izquierda) queda para lo tuyo:
+mensajes, ayuda, ajustes y cerrar sesión.
 
 ## 0. Tus cursos
 
-En el menú lateral, **Mi colegio → Cursos** ves los cursos de tu colegio y
+En **Panel → Cursos y códigos** ves los cursos de tu colegio y
 su **código** de 8 caracteres. Toca el código para copiarlo y compártelo con
 tus estudiantes: lo escriben al crear su cuenta y la app les confirma el
 curso y el colegio. Quien ya tenía cuenta sin colegio lo escribe al entrar.
@@ -66,7 +75,7 @@ de la unidad. Para editarla o borrarla, usa el menú **⋮** de la tarea.
 
 ## 3. Ver el avance (panel)
 
-Toca una tarea en **Tareas**, o entra a **Panel → Panel de cursos** y elige
+Toca una tarea en **Tareas**, o entra a **Panel → Avance por unidad** y elige
 una unidad.
 
 - **Pestaña Estudiantes**: la barra de avance de cada estudiante, su última

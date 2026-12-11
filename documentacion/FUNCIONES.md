@@ -139,13 +139,13 @@ diario ecológico.
 
 Paso a paso en [GUIA_PROFES.md](GUIA_PROFES.md).
 
-- **Agregar unidad a Ruta Eko**: crea una unidad con actividades de los 5
+- **Crear contenido → Unidad de Ruta Eko**: crea una unidad con actividades de los 5
   tipos. Cada pregunta tiene un campo **Explicación (opcional)** y cada
   actividad una **Explicación general (opcional)**.
-- **Agregar lección a Ruta Eko** y **contenido a Ekonsejos**.
+- **Crear contenido → Lección de Ruta Eko** y **→ Ekonsejo**.
 - **Tareas** (nuevo): asigna una unidad con fecha límite a todos los
   estudiantes y mira quién la entregó a tiempo, tarde o no la entregó.
-- **Panel de cursos** (nuevo): avance de cada estudiante en una unidad y
+- **Avance por unidad**: avance de cada estudiante en una unidad y
   lista de **preguntas que más falla el grupo**. Se puede copiar el informe
   como CSV para pegarlo en Excel o Google Sheets.
 - **Perfiles de estudiantes**: progreso de cada estudiante y restablecimiento

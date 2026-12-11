@@ -26,7 +26,7 @@ class _PaginaPanelCursosState extends State<PaginaPanelCursos> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Panel de cursos'),
+        title: const Text('Avance por unidad'),
         actions: const [BotonInicio()],
       ),
       body: FutureBuilder<List<Map<String, dynamic>>>(

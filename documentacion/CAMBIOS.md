@@ -1,5 +1,20 @@
 # Historial de cambios
 
+## 13 de diciembre de 2026
+
+### Menús de profes y administradores
+- Todo lo del colegio está ahora en la primera pestaña, en bloques:
+  - Profe (**Panel**): *Mis estudiantes* (Cursos y códigos, Tareas, Avance
+    por unidad, Perfiles), *Contenido* (un solo botón *Crear contenido*) y
+    *Convivencia* (Moderación con contador).
+  - Admin (**Consola del colegio**): *Mi colegio* (Cursos y códigos, Cuentas
+    y roles, Perfiles) y *Comunicación* (Publicar aviso, Moderación, PQRS).
+  - Superadmin: bloque *Equipo KORULAB* con el Panel KORULAB.
+- El menú lateral queda solo para lo personal: Mensajes, Ayuda y PQRS,
+  Ajustes y Cerrar sesión.
+- "Panel de cursos" pasó a llamarse **Avance por unidad**, para no
+  confundirlo con los cursos (grupos) del colegio.
+
 ## 12 de diciembre de 2026
 
 ### Instituciones y grupos (fase 1)

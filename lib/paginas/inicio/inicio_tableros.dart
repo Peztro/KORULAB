@@ -166,6 +166,7 @@ extension _TablerosInicio on _HomePageState {
     required IconData icon,
     required VoidCallback onTap,
     Color? color,
+    int contador = 0,
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -175,6 +176,132 @@ extension _TablerosInicio on _HomePageState {
         icon: icon,
         color: color ?? context.koru.hoja,
         onTap: onTap,
+        trailing: contador > 0
+            ? Badge(
+                label: Text('$contador'),
+                backgroundColor: context.koru.fuego,
+                textColor: theme.colorScheme.onPrimary,
+              )
+            : null,
+      ),
+    );
+  }
+
+  // ── Tarjetas que comparten profes y administradores ──
+
+  Widget _accionCursos(ThemeData theme, {required bool puedeCrear}) =>
+      _buildRoleDashboardAction(
+        theme: theme,
+        title: 'Cursos y códigos',
+        description: puedeCrear
+            ? 'Crea los cursos del colegio y comparte su código de ingreso.'
+            : 'Tus cursos y el código para que tus estudiantes se unan.',
+        icon: Icons.groups_rounded,
+        color: context.koru.hoja,
+        onTap: _abrirGrupos,
+      );
+
+  Widget _accionPerfiles(ThemeData theme, {required bool puedeEliminar}) =>
+      _buildRoleDashboardAction(
+        theme: theme,
+        title: 'Perfiles de estudiantes',
+        description: puedeEliminar
+            ? 'Consulta su progreso y elimina cuentas de estudiantes.'
+            : 'Consulta sus perfiles y progreso de aprendizaje.',
+        icon: Icons.person_search_rounded,
+        color: context.koru.oro,
+        onTap: _openStudentProfiles,
+      );
+
+  Widget _accionModeracion(ThemeData theme) => _buildRoleDashboardAction(
+    theme: theme,
+    title: 'Moderación',
+    description: _reportesPendientes > 0
+        ? 'Hay reportes de chats o Korublog por revisar.'
+        : 'Reportes de chats y Korublog.',
+    icon: Icons.shield_rounded,
+    color: context.koru.fuego,
+    contador: _reportesPendientes,
+    onTap: _abrirModeracion,
+  );
+
+  /// Solo para las cuentas del equipo KORULAB (superadmins).
+  List<Widget> _seccionKorulab(ThemeData theme) => [
+    if (ServicioInstitucion.esSuperadmin) ...[
+      const SectionTitle('Equipo KORULAB'),
+      _buildRoleDashboardAction(
+        theme: theme,
+        title: 'Panel KORULAB',
+        description: 'Crea colegios, sus cursos y nombra administradores.',
+        icon: Icons.school_rounded,
+        color: context.koru.agua,
+        onTap: _abrirPanelKorulab,
+      ),
+    ],
+  ];
+
+  /// Un solo botón para crear contenido; las opciones salen en una hoja.
+  Future<void> _elegirContenidoNuevo() async {
+    final koru = context.koru;
+    Widget opcion(
+      BuildContext ctx, {
+      required IconData icon,
+      required Color color,
+      required String title,
+      required String subtitle,
+      required Future<void> Function() accion,
+    }) => ListTile(
+      leading: IconTile(icon: icon, color: color, size: 44),
+      title: Text(title),
+      subtitle: Text(subtitle),
+      onTap: () {
+        Navigator.pop(ctx);
+        accion();
+      },
+    );
+
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+              child: Text(
+                '¿Qué quieres crear?',
+                style: Theme.of(ctx).textTheme.titleLarge,
+              ),
+            ),
+            opcion(
+              ctx,
+              icon: Icons.add_road,
+              color: koru.hoja,
+              title: 'Unidad de Ruta Eko',
+              subtitle: 'Varias lecciones con actividades.',
+              accion: _openCreateCourse,
+            ),
+            opcion(
+              ctx,
+              icon: Icons.library_add_rounded,
+              color: koru.tierra,
+              title: 'Lección de Ruta Eko',
+              subtitle: 'Una lección suelta en el sendero.',
+              accion: _openCreateLesson,
+            ),
+            opcion(
+              ctx,
+              icon: Icons.post_add,
+              color: koru.agua,
+              title: 'Ekonsejo',
+              subtitle: 'Una nota o lección corta en Ekonsejos.',
+              accion: _openCreateKorucolContent,
+            ),
+            const SizedBox(height: 12),
+          ],
+        ),
       ),
     );
   }
@@ -185,33 +312,11 @@ extension _TablerosInicio on _HomePageState {
       children: [
         PageHeader(
           title: '$_greeting, profe $_currentDisplayName',
-          subtitle:
-              'Crea unidades, comparte contenido y acompaña el avance de tus estudiantes.',
+          subtitle: 'Tus cursos, tus contenidos y el día a día de la clase.',
         ),
         _avisoReciente(),
-        _buildRoleDashboardAction(
-          theme: theme,
-          title: 'Agregar unidad a Ruta Eko',
-          description: 'Publica una nueva unidad con actividades.',
-          icon: Icons.add_road,
-          onTap: _openCreateCourse,
-        ),
-        _buildRoleDashboardAction(
-          theme: theme,
-          title: 'Agregar lección a Ruta Eko',
-          description: 'Publica una lección suelta en el sendero.',
-          icon: Icons.library_add_rounded,
-          color: context.koru.tierra,
-          onTap: _openCreateLesson,
-        ),
-        _buildRoleDashboardAction(
-          theme: theme,
-          title: 'Agregar contenido a Ekonsejos',
-          description: 'Publica una nota o lección en Ekonsejos.',
-          icon: Icons.post_add,
-          color: context.koru.agua,
-          onTap: _openCreateKorucolContent,
-        ),
+        const SectionTitle('Mis estudiantes'),
+        _accionCursos(theme, puedeCrear: false),
         _buildRoleDashboardAction(
           theme: theme,
           title: 'Tareas',
@@ -227,23 +332,28 @@ extension _TablerosInicio on _HomePageState {
         ),
         _buildRoleDashboardAction(
           theme: theme,
-          title: 'Panel de cursos',
+          title: 'Avance por unidad',
           description:
-              'Avance por estudiante y preguntas que más falla el grupo.',
+              'Cómo va cada estudiante y qué preguntas más falla el grupo.',
           icon: Icons.insights_rounded,
-          color: context.koru.hoja,
+          color: context.koru.agua,
           onTap: () => Navigator.of(
             context,
           ).push(MaterialPageRoute(builder: (_) => const PaginaPanelCursos())),
         ),
+        _accionPerfiles(theme, puedeEliminar: false),
+        const SectionTitle('Contenido'),
         _buildRoleDashboardAction(
           theme: theme,
-          title: 'Perfiles de estudiantes',
-          description: 'Consulta sus perfiles y progreso de aprendizaje.',
-          icon: Icons.groups_outlined,
-          color: context.koru.oro,
-          onTap: _openStudentProfiles,
+          title: 'Crear contenido',
+          description: 'Unidades y lecciones de Ruta Eko, o un Ekonsejo.',
+          icon: Icons.add_circle_rounded,
+          color: context.koru.tierra,
+          onTap: _elegirContenidoNuevo,
         ),
+        const SectionTitle('Convivencia'),
+        _accionModeracion(theme),
+        ..._seccionKorulab(theme),
       ],
     );
   }
@@ -252,44 +362,45 @@ extension _TablerosInicio on _HomePageState {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
-        const PageHeader(
-          title: 'Consola de administración',
-          subtitle:
-              'Gestiona las solicitudes de soporte y los roles de las cuentas.',
+        ValueListenableBuilder<String?>(
+          valueListenable: ServicioInstitucion.nombre,
+          builder: (context, colegio, _) => PageHeader(
+            title: 'Consola del colegio',
+            subtitle: colegio == null
+                ? 'Todo lo de tu colegio en un solo lugar.'
+                : 'Todo lo de $colegio en un solo lugar.',
+          ),
         ),
         _avisoReciente(),
+        ..._seccionKorulab(theme),
+        const SectionTitle('Mi colegio'),
+        _accionCursos(theme, puedeCrear: true),
         _buildRoleDashboardAction(
           theme: theme,
-          title: 'Publicar aviso para todos',
-          description: 'Un comunicado que verá cada usuario al abrir la app.',
+          title: 'Cuentas y roles',
+          description: 'Decide quién es administrador, profe o estudiante.',
+          icon: Icons.manage_accounts_rounded,
+          color: context.koru.agua,
+          onTap: _openRoleManagement,
+        ),
+        _accionPerfiles(theme, puedeEliminar: true),
+        const SectionTitle('Comunicación'),
+        _buildRoleDashboardAction(
+          theme: theme,
+          title: 'Publicar aviso',
+          description: 'Un comunicado que todos verán al abrir la app.',
           icon: Icons.campaign_rounded,
           color: context.koru.oro,
           onTap: _publicarAviso,
         ),
+        _accionModeracion(theme),
         _buildRoleDashboardAction(
           theme: theme,
-          title: 'Consultar PQRS',
-          description:
-              'Revisa las solicitudes recibidas y actualiza su estado.',
-          icon: Icons.inbox_outlined,
+          title: 'PQRS',
+          description: 'Solicitudes de ayuda recibidas y su estado.',
+          icon: Icons.inbox_rounded,
+          color: context.koru.tierra,
           onTap: _openSupportReview,
-        ),
-        _buildRoleDashboardAction(
-          theme: theme,
-          title: 'Administrar roles',
-          description:
-              'Asigna los roles de administrador, profesor o estudiante.',
-          icon: Icons.manage_accounts_outlined,
-          color: context.koru.agua,
-          onTap: _openRoleManagement,
-        ),
-        _buildRoleDashboardAction(
-          theme: theme,
-          title: 'Gestionar perfiles de estudiantes',
-          description: 'Consulta progreso y elimina cuentas de estudiantes.',
-          icon: Icons.groups_outlined,
-          color: context.koru.oro,
-          onTap: _openStudentProfiles,
         ),
       ],
     );

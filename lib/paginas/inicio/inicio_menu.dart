@@ -221,6 +221,8 @@ extension _MenuInicio on _HomePageState {
               child: ListView(
                 padding: EdgeInsets.zero,
                 children: [
+                  // Lo del colegio vive en la pestaña Panel / Consola;
+                  // aquí solo queda lo personal.
                   section('Comunicación'),
                   item(
                     icon: Icons.mail_rounded,
@@ -230,15 +232,6 @@ extension _MenuInicio on _HomePageState {
                     contador: _pendientesMensajes,
                     onTap: _openMessages,
                   ),
-                  if (_role == DBService.roleTeacher || isAdmin)
-                    item(
-                      icon: Icons.shield_rounded,
-                      color: koru.fuego,
-                      title: 'Moderación',
-                      subtitle: 'Reportes de chats y Korublog',
-                      contador: _reportesPendientes,
-                      onTap: _abrirModeracion,
-                    ),
                   if (!isAdmin)
                     item(
                       icon: Icons.support_agent_rounded,
@@ -247,19 +240,10 @@ extension _MenuInicio on _HomePageState {
                       subtitle: 'Escríbele al equipo de Korulab',
                       onTap: _openSupportPage,
                     ),
-                  if (_role == DBService.roleTeacher || isAdmin) ...[
-                    section('Mi colegio'),
-                    item(
-                      icon: Icons.groups_rounded,
-                      color: koru.hoja,
-                      title: 'Cursos',
-                      subtitle: isAdmin
-                          ? 'Crear cursos y ver sus códigos'
-                          : 'Códigos para que tus estudiantes se unan',
-                      onTap: _abrirGrupos,
-                    ),
-                  ],
-                  if (ServicioInstitucion.esSuperadmin) ...[
+                  // Profes y admins lo tienen en su panel; esto es por si
+                  // una cuenta del equipo KORULAB es de estudiante.
+                  if (ServicioInstitucion.esSuperadmin &&
+                      _role == DBService.roleStudent) ...[
                     section('KORULAB'),
                     item(
                       icon: Icons.school_rounded,
