@@ -1,0 +1,9 @@
+# Copia este archivo como "key.properties" (en esta misma carpeta android/)
+# y pon tus datos. key.properties NO se sube a git.
+#
+# storeFile: ruta COMPLETA a la clave .jks, guardada FUERA del repositorio.
+# Usa barras normales (/) también en Windows.
+storeFile=D:/PROYECTOS/KORULAB/claves/korulab-produccion.jks
+storePassword=TU_CONTRASEÑA_DEL_ALMACEN
+keyAlias=korulab
+keyPassword=TU_CONTRASEÑA_DE_LA_CLAVE

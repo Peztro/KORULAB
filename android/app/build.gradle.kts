@@ -1,3 +1,16 @@
+import java.io.FileInputStream
+import java.util.Properties
+
+// Firma de producción: los datos de la clave están en android/key.properties,
+// que NO se sube a git (ver documentacion/DESARROLLO.md → "Distribuir").
+// Sin ese archivo, la versión release se firma con la clave de depuración
+// (sirve para probar, pero no para distribuir).
+val propiedadesClave = Properties()
+val archivoPropiedadesClave = rootProject.file("key.properties")
+if (archivoPropiedadesClave.exists()) {
+    FileInputStream(archivoPropiedadesClave).use { propiedadesClave.load(it) }
+}
+
 plugins {
     id("com.android.application")
     id("com.google.gms.google-services")
@@ -27,11 +40,24 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (archivoPropiedadesClave.exists()) {
+            create("produccion") {
+                keyAlias = propiedadesClave.getProperty("keyAlias")
+                keyPassword = propiedadesClave.getProperty("keyPassword")
+                storeFile = file(propiedadesClave.getProperty("storeFile"))
+                storePassword = propiedadesClave.getProperty("storePassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (archivoPropiedadesClave.exists()) {
+                signingConfigs.getByName("produccion")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

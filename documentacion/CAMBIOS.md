@@ -3,6 +3,10 @@
 ## 10 de diciembre de 2026
 
 ### Técnico
+- Distribución con Firebase App Distribution: firma de producción leída de
+  `android/key.properties` (fuera de git) y script `distribuir.ps1`, que
+  sube el número de versión, compila y envía al grupo `testers`. Se quitó
+  `build.ps1`, que apuntaba a una ruta vieja.
 - Pruebas del SQL con pgTAP (`supabase/tests/`, 37 comprobaciones de
   economía, misiones, retos y permisos) sobre una base local con Docker.
   Para poder crearla desde cero se agregó la migración de línea base

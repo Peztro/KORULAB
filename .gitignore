@@ -55,3 +55,8 @@ test/visual/failures/
 
 # Supabase CLI
 supabase/.temp/
+
+# Firma de producción de Android (nunca se sube)
+/android/key.properties
+*.jks
+*.keystore

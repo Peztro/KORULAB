@@ -42,6 +42,52 @@ que Flutter 3.47+ marcó como deprecado). En archivos nuevos importa
 | `material_ui` | Componentes de Material 3 (antes `flutter/material.dart`) |
 | `google_fonts` | Fuente Nunito (9.x, ya compatible con `material_ui`) |
 
+## Distribuir a los teléfonos
+
+Las versiones de prueba llegan a los teléfonos con **Firebase App
+Distribution**: cada persona instala la app *Firebase App Tester*, y cuando
+hay versión nueva le llega un aviso para actualizar. No hace falta conectar
+el teléfono al computador.
+
+### Una sola vez
+
+1. **Clave de firma de producción.** Todas las versiones deben ir firmadas
+   con la misma clave o los teléfonos rechazan la actualización. Créala
+   **fuera del repositorio** (Android Studio trae `keytool`):
+
+   ```powershell
+   New-Item -ItemType Directory -Force D:\PROYECTOS\KORULAB\claves
+   & "C:\Program Files\Android\Android Studio\jbr\bin\keytool.exe" -genkeypair -v -keystore D:\PROYECTOS\KORULAB\claves\korulab-produccion.jks -keyalg RSA -keysize 2048 -validity 10000 -alias korulab
+   ```
+
+   Pide dos contraseñas y unos datos (nombre, organización, país). Copia
+   `android/key.properties.ejemplo` como `android/key.properties` y pon ahí
+   la ruta y las contraseñas.
+
+   > ⚠️ **Guarda una copia del `.jks` y de las contraseñas** en un lugar
+   > seguro (un gestor de contraseñas o una memoria USB guardada). Si se
+   > pierden, no se pueden publicar más actualizaciones de la app: habría
+   > que desinstalarla en todos los teléfonos. Nunca los subas a git.
+
+2. **Firebase CLI:** `npm install -g firebase-tools` y luego `firebase login`.
+3. **En la consola de Firebase:** *App Distribution → Comenzar*, crea el
+   grupo de probadores (el del proyecto tiene el alias `testers`) y agrega
+   los correos o comparte su enlace de invitación.
+
+### Cada versión nueva
+
+```powershell
+.\distribuir.ps1 -Notas "Qué cambió en esta versión"
+```
+
+El script sube el número de compilación en `pubspec.yaml`, compila
+firmado y lo envía al grupo `testers`. Después sube el cambio de
+`pubspec.yaml` a GitHub. Con `-SinSubir` solo compila.
+
+Las cuentas que ya tienen una versión de depuración (instalada con
+`flutter run`) deben **desinstalarla una vez** antes de instalar la de
+App Distribution, porque están firmadas con claves distintas.
+
 ## Pruebas
 
 ```
