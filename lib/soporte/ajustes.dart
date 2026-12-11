@@ -78,8 +78,180 @@ class SettingsPage extends StatelessWidget {
               ),
             ),
           ),
+          const SizedBox(height: 12),
+          const _PrivacidadSection(),
         ],
       ),
+    );
+  }
+}
+
+/// Política de datos y eliminación de la cuenta (solo estudiantes; las de
+/// profes las elimina un administrador).
+class _PrivacidadSection extends StatelessWidget {
+  const _PrivacidadSection();
+
+  Future<void> _eliminarCuenta(BuildContext context) async {
+    final usuario = SesionActual.instancia.username ?? '';
+    final confirmado = await showDialog<bool>(
+      context: context,
+      builder: (_) => _ConfirmarEliminacionDialog(usuario: usuario),
+    );
+    if (confirmado != true || !context.mounted) return;
+
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator()),
+    );
+    try {
+      // Mientras la sesión sigue activa: este teléfono deja de recibir avisos.
+      await ServicioPush.olvidar();
+      await ServicioPrivacidad.eliminarMiCuenta();
+    } catch (e) {
+      navigator.pop();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'No se pudo eliminar la cuenta. Revisa tu conexión e inténtalo '
+            'de nuevo.',
+          ),
+        ),
+      );
+      return;
+    }
+    await DBService.logout();
+    navigator.pushNamedAndRemoveUntil('/login', (_) => false);
+    messenger.showSnackBar(
+      const SnackBar(content: Text('Tu cuenta y tus datos fueron eliminados.')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final esEstudiante =
+        SesionActual.instancia.perfil?.role == DBService.roleStudent;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              child: Text('Privacidad', style: theme.textTheme.titleMedium),
+            ),
+            ListTile(
+              leading: IconTile(
+                icon: Icons.policy_rounded,
+                color: context.koru.hoja,
+                size: 40,
+              ),
+              title: const Text('Política de tratamiento de datos'),
+              subtitle: const Text('Qué datos guardamos y tus derechos.'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const PaginaPolitica()),
+              ),
+            ),
+            if (esEstudiante)
+              ListTile(
+                leading: IconTile(
+                  icon: Icons.delete_forever_rounded,
+                  color: context.koru.fuego,
+                  size: 40,
+                ),
+                title: const Text('Eliminar mi cuenta'),
+                subtitle: const Text(
+                  'Borra tu cuenta, tu progreso, tus mensajes y tus fotos.',
+                ),
+                onTap: () => _eliminarCuenta(context),
+              )
+            else
+              const ListTile(
+                leading: Icon(Icons.info_outline_rounded),
+                title: Text('Eliminar la cuenta'),
+                subtitle: Text(
+                  'Las cuentas de profes las elimina un administrador. '
+                  'Pídelo en Soporte (PQRS).',
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Pide escribir el @usuario para confirmar, porque no se puede deshacer.
+class _ConfirmarEliminacionDialog extends StatefulWidget {
+  const _ConfirmarEliminacionDialog({required this.usuario});
+
+  final String usuario;
+
+  @override
+  State<_ConfirmarEliminacionDialog> createState() =>
+      _ConfirmarEliminacionDialogState();
+}
+
+class _ConfirmarEliminacionDialogState
+    extends State<_ConfirmarEliminacionDialog> {
+  final _texto = TextEditingController();
+
+  @override
+  void dispose() {
+    _texto.dispose();
+    super.dispose();
+  }
+
+  bool get _coincide =>
+      DBService.normalizeUsername(_texto.text) == widget.usuario &&
+      widget.usuario.isNotEmpty;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      icon: Icon(Icons.warning_amber_rounded, color: theme.colorScheme.error),
+      title: const Text('¿Eliminar tu cuenta?'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Se borrarán para siempre tu perfil, tu progreso, tus '
+            'ekostrellas, tus logros, tus mensajes, tus publicaciones y tus '
+            'fotos. Esto no se puede deshacer.',
+          ),
+          const SizedBox(height: 16),
+          Text('Para confirmar, escribe tu usuario: @${widget.usuario}'),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _texto,
+            autofocus: true,
+            decoration: const InputDecoration(prefixText: '@'),
+            onChanged: (_) => setState(() {}),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: theme.colorScheme.error,
+            foregroundColor: theme.colorScheme.onError,
+          ),
+          onPressed: _coincide ? () => Navigator.pop(context, true) : null,
+          child: const Text('Eliminar'),
+        ),
+      ],
     );
   }
 }

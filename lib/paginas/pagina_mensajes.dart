@@ -15,12 +15,18 @@ import '../widgets/ui_koru.dart';
 import '../widgets/boton_inicio.dart';
 import '../modelos/modelos_discusion.dart' show openPublicProfile;
 import '../servicios/servicio_seguridad.dart';
+import '../servicios/servicio_privacidad.dart';
 import '../widgets/seguridad_ui.dart';
 
 part 'mensajes/anadir_amigo.dart';
 part 'mensajes/chat.dart';
 part 'mensajes/imagenes_chat.dart';
 part 'mensajes/acciones_sociales.dart';
+
+/// Por qué no se puede escribir en un chat.
+String _motivoSinChat() => ServicioPrivacidad.puedeSocializar.value
+    ? 'Solo puedes escribir a tus amigos y a profesores.'
+    : textoSinAutorizacionAcudiente;
 
 String _hora(DateTime fecha) {
   final ahora = DateTime.now();

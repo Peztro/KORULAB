@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'widgets/auth_layout.dart';
 import 'servicio_bd.dart';
+import 'paginas/pagina_politica.dart';
+import 'servicios/servicio_privacidad.dart';
 
 class RegisterPage extends StatefulWidget {
   const RegisterPage({super.key});
@@ -17,6 +19,7 @@ class _RegisterPageState extends State<RegisterPage> {
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
   bool _isLoading = false;
+  bool _aceptaPolitica = false;
 
   Future<void> _register() async {
     final username = DBService.normalizeUsername(_usernameController.text);
@@ -52,6 +55,11 @@ class _RegisterPageState extends State<RegisterPage> {
       return;
     }
 
+    if (!_aceptaPolitica) {
+      _showSnackBar('Debes aceptar la Política de tratamiento de datos');
+      return;
+    }
+
     setState(() => _isLoading = true);
 
     try {
@@ -78,6 +86,7 @@ class _RegisterPageState extends State<RegisterPage> {
       );
 
       if (success) {
+        await ServicioPrivacidad.recordarAceptacionAlRegistrarse(username);
         if (!mounted) return;
         final messenger = ScaffoldMessenger.of(context);
         Navigator.of(context).pop();
@@ -193,7 +202,13 @@ class _RegisterPageState extends State<RegisterPage> {
                 ),
               ),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 12),
+            _CasillaPolitica(
+              aceptada: _aceptaPolitica,
+              habilitada: !_isLoading,
+              onCambio: (v) => setState(() => _aceptaPolitica = v),
+            ),
+            const SizedBox(height: 16),
             LoadingButton(
               label: 'Crear cuenta',
               icon: Icons.arrow_forward_rounded,
@@ -209,6 +224,58 @@ class _RegisterPageState extends State<RegisterPage> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Casilla obligatoria para aceptar la Política de tratamiento de datos.
+class _CasillaPolitica extends StatelessWidget {
+  const _CasillaPolitica({
+    required this.aceptada,
+    required this.habilitada,
+    required this.onCambio,
+  });
+
+  final bool aceptada;
+  final bool habilitada;
+  final ValueChanged<bool> onCambio;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Checkbox(
+          value: aceptada,
+          onChanged: habilitada ? (v) => onCambio(v ?? false) : null,
+        ),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Leí y acepto la Política de tratamiento de datos. Si soy '
+                  'menor de edad, mi acudiente también la conoce.',
+                  style: theme.textTheme.bodySmall,
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const PaginaPolitica()),
+                  ),
+                  child: const Text('Leer la política'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

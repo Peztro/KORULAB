@@ -14,6 +14,8 @@ import '../paginas/pagina_diverkoru.dart';
 import '../paginas/pagina_mensajes.dart';
 import '../paginas/pagina_moderacion.dart';
 import '../paginas/pagina_nueva_contrasena.dart';
+import '../paginas/pagina_politica.dart';
+import '../servicios/servicio_privacidad.dart';
 import '../tema/tema_korulab.dart';
 import '../widgets/aviso_reciente.dart';
 import '../widgets/ui_koru.dart';
@@ -461,7 +463,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// obligar a crear una propia.
   Future<void> _controlesDeEntrada() async {
     await _checkBiometricOnEntry();
-    if (!mounted || !DBService.debeCambiarContrasena) return;
+    if (!mounted) return;
+    // Política de tratamiento de datos: hay que aceptar la versión actual.
+    final acepto = await ServicioPrivacidad.revisarAlEntrar(_currentUsername);
+    if (!mounted) return;
+    if (!acepto) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (_) => const PaginaPolitica(paraAceptar: true),
+        ),
+      );
+      if (!mounted) return;
+    }
+    if (!DBService.debeCambiarContrasena) return;
     // Espera a que termine de pintarse el inicio antes de navegar.
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted) return;

@@ -18,6 +18,10 @@ import 'widgets/boton_inicio.dart';
 import 'servicios/recordatorios.dart';
 import 'paginas/pagina_bloqueados.dart';
 import 'servicios/servicio_sonidos.dart';
+import 'servicios/servicio_privacidad.dart';
+import 'servicios/servicio_push.dart';
+import 'servicios/sesion_actual.dart';
+import 'paginas/pagina_politica.dart';
 
 part 'soporte/ajustes.dart';
 part 'soporte/pqrs.dart';

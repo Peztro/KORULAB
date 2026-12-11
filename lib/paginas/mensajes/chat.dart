@@ -127,7 +127,7 @@ class _ChatPageState extends State<ChatPage> {
       // La base de datos rechaza el mensaje si ya no pueden escribirse.
       if (e.code == '42501') {
         setState(() => _puedeEscribir = false);
-        _aviso(context, 'Solo puedes escribir a tus amigos y a profesores.');
+        _aviso(context, _motivoSinChat());
       } else {
         _aviso(context, _error(e));
       }
@@ -149,6 +149,10 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Future<void> _adjuntarImagen() async {
+    if (!ServicioPrivacidad.puedeSocializar.value) {
+      _aviso(context, textoSinAutorizacionAcudiente);
+      return;
+    }
     try {
       final imagen = await _selectorImagenes.pickImage(
         source: ImageSource.gallery,
@@ -187,7 +191,7 @@ class _ChatPageState extends State<ChatPage> {
       if (!mounted) return;
       if (e.code == '42501') {
         setState(() => _puedeEscribir = false);
-        _aviso(context, 'Solo puedes escribir a tus amigos y a profesores.');
+        _aviso(context, _motivoSinChat());
       } else {
         _aviso(context, _error(e));
       }
@@ -564,7 +568,9 @@ class _Compositor extends StatelessWidget {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'Para escribir, primero tienen que ser amigos.',
+                          ServicioPrivacidad.puedeSocializar.value
+                              ? 'Para escribir, primero tienen que ser amigos.'
+                              : textoSinAutorizacionAcudiente,
                           style: theme.textTheme.bodyMedium?.copyWith(
                             color: suave,
                           ),

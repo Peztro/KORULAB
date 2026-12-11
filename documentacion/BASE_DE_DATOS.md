@@ -132,6 +132,26 @@ premios, edita esa función.
   número de estudiantes.
 - Ambas exigen `is_staff()`.
 
+## Protección de datos
+
+Migración `20261211000000_privacidad_y_autorizaciones.sql`. Los documentos
+están en [legal/](legal/README.md).
+
+- `consentimientos`: versión de la política aceptada por cada persona y
+  cuándo. Se escribe solo con `aceptar_politica(version)`.
+- `autorizaciones_acudiente`: el colegio recibió la autorización del
+  acudiente de un estudiante. La registra un profe o administrador con
+  `marcar_autorizacion_acudiente(usuario, recibida, nota)` y la consulta con
+  `estado_autorizacion_acudiente(usuario)`.
+- `configuracion`: `exigir_autorizacion_acudiente` (empieza en `false`).
+  Si es `true`, `puede_socializar()` es falso para estudiantes sin
+  autorización: `can_message` lo rechaza y las políticas de Storage no dejan
+  subir a `profile-images` ni a `chat-images`.
+- `mi_privacidad()`: versión aceptada, autorización y si puede socializar.
+- `eliminar_mi_cuenta()`: solo estudiantes. Borra lo guardado por nombre de
+  usuario y luego `auth.users` (el resto cae en cascada). La app borra antes
+  las fotos de Storage.
+
 ## Notificaciones push
 
 La base de datos avisa a la Edge Function `enviar-push` con disparadores

@@ -8,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show StorageException;
 import 'modelos/imagen_perfil.dart';
 import 'servicio_bd.dart';
 import 'servicios/sesion_actual.dart';
+import 'servicios/servicio_privacidad.dart';
 import 'tema/tema_korulab.dart';
 import 'widgets/ui_koru.dart';
 import 'widgets/boton_inicio.dart';
@@ -112,6 +113,10 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Future<void> _pickPhoto() async {
+    if (!ServicioPrivacidad.puedeSocializar.value) {
+      _showMessage(textoSinAutorizacionAcudiente);
+      return;
+    }
     try {
       final image = await _imagePicker.pickImage(
         source: ImageSource.gallery,
@@ -136,6 +141,10 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Future<void> _pickBanner() async {
+    if (!ServicioPrivacidad.puedeSocializar.value) {
+      _showMessage(textoSinAutorizacionAcudiente);
+      return;
+    }
     try {
       final image = await _imagePicker.pickImage(
         source: ImageSource.gallery,

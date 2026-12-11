@@ -2,6 +2,22 @@
 
 ## 10 de diciembre de 2026
 
+### Protección de datos (Ley 1581)
+- Borradores de la Política de tratamiento de datos, la autorización para
+  acudientes y el aviso de privacidad en `documentacion/legal/` (pendientes
+  de revisión por el colegio).
+- Al registrarse hay que aceptar la política, y al entrar se pide aceptar la
+  versión vigente si cambió. Cada aceptación queda guardada con su versión y
+  fecha.
+- Ajustes → Privacidad: ver la política y, para estudiantes, *Eliminar mi
+  cuenta* (borra datos y fotos).
+- En la ficha del estudiante, el profe registra la autorización del
+  acudiente. Si el colegio la exige (`exigir_autorizacion_acudiente`), los
+  estudiantes sin ella no pueden usar chats ni subir fotos de perfil, de
+  portada o de chat.
+- Migración `20261211000000_privacidad_y_autorizaciones.sql` y 26 pruebas
+  pgTAP nuevas (`supabase/tests/privacidad.test.sql`).
+
 ### Técnico
 - Distribución con Firebase App Distribution: firma de producción leída de
   `android/key.properties` (fuera de git) y script `distribuir.ps1`, que

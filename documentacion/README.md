@@ -16,6 +16,7 @@ estudiantes aprenden con actividades, juegos, misiones y retos.
 | [ARQUITECTURA.md](ARQUITECTURA.md) | Cómo está organizado el código, los servicios y el flujo de datos. |
 | [BASE_DE_DATOS.md](BASE_DE_DATOS.md) | Tablas, reglas de seguridad, funciones del servidor, migraciones y notificaciones push. |
 | [DESARROLLO.md](DESARROLLO.md) | Preparar el entorno, comandos, pruebas, convenciones y cómo agregar contenido nuevo. |
+| [legal/](legal/README.md) | Borradores de la política de datos, la autorización de acudientes y el aviso de privacidad. |
 | [CAMBIOS.md](CAMBIOS.md) | Historial de cambios importantes. |
 
 La carpeta [`_archivo/`](_archivo/) guarda la documentación anterior. Está

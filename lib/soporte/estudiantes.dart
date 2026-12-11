@@ -366,6 +366,8 @@ class _StudentProfileDetailsPageState extends State<StudentProfileDetailsPage> {
               value: student['bio'] as String,
             ),
           const Divider(height: 32),
+          _AutorizacionAcudienteTile(username: username),
+          const SizedBox(height: 12),
           OutlinedButton.icon(
             onPressed: _resetPassword,
             icon: const Icon(Icons.lock_reset),
@@ -493,6 +495,96 @@ class _StudentDetail extends StatelessWidget {
           Text(value, style: theme.textTheme.bodyLarge),
         ],
       ),
+    );
+  }
+}
+
+/// Registro de la autorización del acudiente para el tratamiento de datos.
+class _AutorizacionAcudienteTile extends StatefulWidget {
+  const _AutorizacionAcudienteTile({required this.username});
+
+  final String username;
+
+  @override
+  State<_AutorizacionAcudienteTile> createState() =>
+      _AutorizacionAcudienteTileState();
+}
+
+class _AutorizacionAcudienteTileState
+    extends State<_AutorizacionAcudienteTile> {
+  AutorizacionAcudiente? _estado;
+  bool _guardando = false;
+  bool _error = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _cargar();
+  }
+
+  Future<void> _cargar() async {
+    try {
+      final estado = await ServicioPrivacidad.autorizacionDe(widget.username);
+      if (mounted) setState(() => _estado = estado);
+    } catch (_) {
+      if (mounted) setState(() => _error = true);
+    }
+  }
+
+  Future<void> _cambiar(bool recibida) async {
+    setState(() => _guardando = true);
+    try {
+      await ServicioPrivacidad.marcarAutorizacion(
+        widget.username,
+        recibida: recibida,
+      );
+      await _cargar();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No se pudo guardar el cambio.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _guardando = false);
+    }
+  }
+
+  String _detalle(AutorizacionAcudiente e) {
+    if (!e.recibida) {
+      return e.exigeAutorizacion
+          ? 'Sin autorización: no puede usar chats ni subir fotos.'
+          : 'Aún no se ha registrado.';
+    }
+    final fecha = e.registradaEn;
+    final cuando = fecha == null
+        ? ''
+        : ' el ${fecha.day}/${fecha.month}/${fecha.year}';
+    final quien = e.registradaPor == null ? '' : ' por ${e.registradaPor}';
+    return 'Registrada$quien$cuando.';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_error) {
+      return const ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(Icons.cloud_off_rounded),
+        title: Text('No se pudo cargar la autorización del acudiente.'),
+      );
+    }
+    final estado = _estado;
+    return SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      secondary: IconTile(
+        icon: Icons.verified_user_rounded,
+        color: context.koru.hoja,
+        size: 40,
+      ),
+      title: const Text('Autorización del acudiente recibida'),
+      subtitle: Text(estado == null ? 'Cargando…' : _detalle(estado)),
+      value: estado?.recibida ?? false,
+      onChanged: estado == null || _guardando ? null : _cambiar,
     );
   }
 }
