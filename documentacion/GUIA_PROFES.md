@@ -3,18 +3,16 @@
 Todo esto se hace desde la pestaña **Panel**, que es la primera para las
 cuentas con rol de profe.
 
-## 0. Tus grupos
+## 0. Tus cursos
 
-En el menú lateral, **Mi colegio → Grupos**:
+En el menú lateral, **Mi colegio → Cursos** ves los cursos de tu colegio y
+su **código** de 8 caracteres. Toca el código para copiarlo y compártelo con
+tus estudiantes: lo escriben al crear su cuenta y la app les confirma el
+curso y el colegio. Quien ya tenía cuenta sin colegio lo escribe al entrar.
 
-- **Nuevo grupo:** escribe el nombre (por ejemplo "7°A 2027"). Quedas como
-  profe del grupo y aparece su **código** de 8 caracteres.
-- **Comparte el código** con tus estudiantes (toca el código para copiarlo).
-  Lo escriben al crear su cuenta; la app les confirma el grupo y el colegio.
-  Quien ya tenía cuenta sin colegio lo escribe al entrar.
-- Dentro del grupo ves profes y estudiantes, puedes **agregar** a otro profe
-  por su @usuario, **quitar** a alguien, cambiar el nombre, **archivarlo** o
-  **generar un código nuevo** si el actual llegó a quien no debía.
+Los cursos los crea el **administrador de tu colegio**. Él también puede
+cambiarles el nombre, archivarlos, generar un código nuevo si el actual llegó
+a quien no debía, y agregar o quitar personas de cada curso.
 
 Solo ves y le escribes a personas de tu colegio.
 

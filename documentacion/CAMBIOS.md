@@ -23,6 +23,15 @@
 - La bienvenida de Koru sale después del código del grupo, la política y el
   cambio de contraseña, no encima de ellos.
 
+### Panel KORULAB
+- Los superadmin crean colegios (con su curso "Coordinación"), crean cursos
+  en cualquier colegio y nombran a los administradores de cada uno, desde
+  *Panel KORULAB* en el menú.
+- Los administradores de cada colegio crean y editan los cursos de su
+  colegio. Los profes ven los cursos y sus códigos, sin editarlos.
+- Migración `20261214000000_panel_korulab.sql` y 22 pruebas pgTAP nuevas
+  (`supabase/tests/panel_korulab.test.sql`).
+
 ## 10 de diciembre de 2026
 
 ### Protección de datos (Ley 1581)

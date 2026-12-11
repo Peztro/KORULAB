@@ -23,6 +23,20 @@ void main() {
     expect(Grupo.desdeJson({'id': 1, 'nombre': 'x'}).codigoLegible, isNull);
   });
 
+  test('ColegioResumen lee los números del panel', () {
+    final c = ColegioResumen.desdeJson({
+      'id': 3,
+      'nombre': 'Colegio Tres',
+      'cursos': 2,
+      'administradores': 1,
+      'estudiantes': 40,
+    });
+    expect(c.nombre, 'Colegio Tres');
+    expect(c.cursos, 2);
+    expect(c.profes, 0);
+    expect(c.estudiantes, 40);
+  });
+
   testWidgets('unirse con un código corto avisa sin llamar al servidor', (
     tester,
   ) async {

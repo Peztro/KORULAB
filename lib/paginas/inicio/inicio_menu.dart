@@ -252,9 +252,21 @@ extension _MenuInicio on _HomePageState {
                     item(
                       icon: Icons.groups_rounded,
                       color: koru.hoja,
-                      title: 'Grupos',
-                      subtitle: 'Cursos y códigos para unirse',
+                      title: 'Cursos',
+                      subtitle: isAdmin
+                          ? 'Crear cursos y ver sus códigos'
+                          : 'Códigos para que tus estudiantes se unan',
                       onTap: _abrirGrupos,
+                    ),
+                  ],
+                  if (ServicioInstitucion.esSuperadmin) ...[
+                    section('KORULAB'),
+                    item(
+                      icon: Icons.school_rounded,
+                      color: koru.agua,
+                      title: 'Panel KORULAB',
+                      subtitle: 'Colegios, cursos y administradores',
+                      onTap: _abrirPanelKorulab,
                     ),
                   ],
                   section('Cuenta'),

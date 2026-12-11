@@ -61,6 +61,37 @@ class MiembroGrupo {
       (nombre == null || nombre!.trim().isEmpty) ? '@$username' : nombre!;
 }
 
+/// Un colegio con sus números (lo ve el superadmin).
+class ColegioResumen {
+  const ColegioResumen({
+    required this.id,
+    required this.nombre,
+    required this.cursos,
+    required this.administradores,
+    required this.profes,
+    required this.estudiantes,
+  });
+
+  factory ColegioResumen.desdeJson(Map<String, dynamic> json) {
+    int n(String clave) => (json[clave] as num?)?.toInt() ?? 0;
+    return ColegioResumen(
+      id: (json['id'] as num).toInt(),
+      nombre: json['nombre'] as String,
+      cursos: n('cursos'),
+      administradores: n('administradores'),
+      profes: n('profes'),
+      estudiantes: n('estudiantes'),
+    );
+  }
+
+  final int id;
+  final String nombre;
+  final int cursos;
+  final int administradores;
+  final int profes;
+  final int estudiantes;
+}
+
 /// Instituciones y grupos: cada colegio es un espacio aparte.
 ///
 /// Ver documentacion/BASE_DE_DATOS.md#instituciones-y-grupos.
@@ -129,17 +160,24 @@ class ServicioInstitucion {
     }
   }
 
-  static Future<List<Grupo>> misGrupos() async {
-    final datos = await _db.rpc('mis_grupos');
+  /// Cursos de mi colegio o, para el superadmin, de [institucion].
+  static Future<List<Grupo>> misGrupos({int? institucion}) async {
+    final datos = await _db.rpc(
+      'mis_grupos',
+      params: {'p_institucion': institucion},
+    );
     return [
       for (final fila in datos as List)
         Grupo.desdeJson(Map<String, dynamic>.from(fila as Map)),
     ];
   }
 
-  static Future<void> crearGrupo(String nombre) async {
+  static Future<void> crearGrupo(String nombre, {int? institucion}) async {
     try {
-      await _db.rpc('crear_grupo', params: {'p_nombre': nombre.trim()});
+      await _db.rpc(
+        'crear_grupo',
+        params: {'p_nombre': nombre.trim(), 'p_institucion': institucion},
+      );
     } on PostgrestException catch (e) {
       throw StateError(e.message);
     }
@@ -186,6 +224,75 @@ class ServicioInstitucion {
           'p_grupo': grupo,
           'p_username': username,
           'p_agregar': agregar,
+        },
+      );
+    } on PostgrestException catch (e) {
+      throw StateError(e.message);
+    }
+  }
+
+  // Panel KORULAB (solo superadmin) ---------------------------------------
+
+  static Future<List<ColegioResumen>> colegios() async {
+    final datos = await _db.rpc('instituciones_resumen');
+    return [
+      for (final fila in datos as List)
+        ColegioResumen.desdeJson(Map<String, dynamic>.from(fila as Map)),
+    ];
+  }
+
+  /// Crea el colegio con su curso "Coordinación" y devuelve ese código.
+  static Future<({int id, String codigo})> crearColegio(String nombre) async {
+    try {
+      final datos = Map<String, dynamic>.from(
+        await _db.rpc('crear_institucion', params: {'p_nombre': nombre.trim()})
+            as Map,
+      );
+      return (
+        id: (datos['id'] as num).toInt(),
+        codigo: datos['codigo'] as String,
+      );
+    } on PostgrestException catch (e) {
+      throw StateError(e.message);
+    }
+  }
+
+  static Future<void> renombrarColegio(int id, String nombre) async {
+    try {
+      await _db.rpc(
+        'renombrar_institucion',
+        params: {'p_institucion': id, 'p_nombre': nombre.trim()},
+      );
+      // Por si es el colegio de la sesión: se actualiza su nombre.
+      await cargar();
+    } on PostgrestException catch (e) {
+      throw StateError(e.message);
+    }
+  }
+
+  static Future<List<MiembroGrupo>> administradores(int colegio) async {
+    final datos = await _db.rpc(
+      'administradores_institucion',
+      params: {'p_institucion': colegio},
+    );
+    return [
+      for (final fila in datos as List)
+        MiembroGrupo.desdeJson(Map<String, dynamic>.from(fila as Map)),
+    ];
+  }
+
+  static Future<void> nombrarAdministrador(
+    int colegio,
+    String username, {
+    required bool administrador,
+  }) async {
+    try {
+      await _db.rpc(
+        'nombrar_admin_institucion',
+        params: {
+          'p_institucion': colegio,
+          'p_username': username,
+          'p_admin': administrador,
         },
       );
     } on PostgrestException catch (e) {

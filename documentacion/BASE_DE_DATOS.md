@@ -168,17 +168,24 @@ Las tablas con contenido (`discussion_spaces`, `discussion_replies`,
 `tareas`) tienen `institucion_id`; el disparador `_poner_institucion` lo
 llena con la de quien crea la fila y no deja cambiarlo.
 
-**Crear una institución nueva** (en el SQL Editor):
+**Quién hace qué** (`20261214000000_panel_korulab.sql`):
 
-```sql
-insert into public.instituciones (nombre) values ('Colegio Nuevo') returning id;
--- con ese id, su primer grupo:
-insert into public.grupos (institucion_id, nombre, codigo)
-values (<id>, 'Profes', public._nuevo_codigo_grupo()) returning codigo;
-```
+| | Crea colegios | Crea y edita cursos | Nombra administradores |
+|---|---|---|---|
+| Superadmin (KORULAB) | Sí | De cualquier colegio | Sí |
+| Administrador del colegio | No | De su colegio | No |
+| Profe | No | No (ve los cursos y sus códigos) | No |
 
-El coordinador crea su cuenta con ese código y luego, desde *Roles*, el
-administrador de KORULAB lo vuelve administrador de la institución.
+Funciones: `administra_institucion(id)`, `crear_institucion(nombre)` (crea
+también el curso "Coordinación" y devuelve su código),
+`renombrar_institucion`, `instituciones_resumen`,
+`administradores_institucion`, `nombrar_admin_institucion(id, usuario,
+admin)` (al quitar el cargo queda como profe) y `mis_grupos(institucion)`
+(el superadmin puede pasar otro colegio).
+
+**Colegio nuevo:** en la app, *Panel KORULAB → Nuevo colegio*. El código de
+"Coordinación" se le da al coordinador; cuando cree su cuenta, se le nombra
+administrador desde el colegio.
 
 ## Protección de datos
 

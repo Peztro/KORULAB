@@ -17,25 +17,43 @@ Future<void> _copiarCodigo(BuildContext context, Grupo grupo) async {
   if (context.mounted) _aviso(context, 'Código $codigo copiado.');
 }
 
-/// Grupos (cursos) de la institución, para profes y administradores.
+/// Cursos de un colegio. Por defecto, los del colegio de la sesión; el
+/// superadmin la abre con [institucionId] para ver los de otro.
+/// Con [puedeAdministrar] se crean y editan cursos (administradores y
+/// superadmin); los profes solo los ven y copian los códigos.
 class PaginaGrupos extends StatefulWidget {
-  const PaginaGrupos({super.key});
+  const PaginaGrupos({
+    super.key,
+    this.institucionId,
+    this.nombreColegio,
+    this.puedeAdministrar = false,
+  });
+
+  final int? institucionId;
+  final String? nombreColegio;
+  final bool puedeAdministrar;
 
   @override
   State<PaginaGrupos> createState() => _PaginaGruposState();
 }
 
 class _PaginaGruposState extends State<PaginaGrupos> {
-  late Future<List<Grupo>> _grupos = ServicioInstitucion.misGrupos();
+  late Future<List<Grupo>> _grupos = _cargar();
   bool _verArchivados = false;
 
-  void _recargar() => setState(() => _grupos = ServicioInstitucion.misGrupos());
+  Future<List<Grupo>> _cargar() =>
+      ServicioInstitucion.misGrupos(institucion: widget.institucionId);
+
+  void _recargar() => setState(() => _grupos = _cargar());
 
   Future<void> _crear() async {
-    final nombre = await _pedirNombre(context, titulo: 'Nuevo grupo');
+    final nombre = await pedirTextoCorto(context, titulo: 'Nuevo curso');
     if (nombre == null || !mounted) return;
     try {
-      await ServicioInstitucion.crearGrupo(nombre);
+      await ServicioInstitucion.crearGrupo(
+        nombre,
+        institucion: widget.institucionId,
+      );
       _recargar();
     } on StateError catch (e) {
       if (mounted) _aviso(context, e.message);
@@ -49,22 +67,27 @@ class _PaginaGruposState extends State<PaginaGrupos> {
       appBar: AppBar(
         title: ValueListenableBuilder<String?>(
           valueListenable: ServicioInstitucion.nombre,
-          builder: (_, nombre, _) => Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Grupos'),
-              if (nombre != null)
-                Text(nombre, style: theme.textTheme.bodySmall),
-            ],
-          ),
+          builder: (_, nombre, _) {
+            final colegio = widget.nombreColegio ?? nombre;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Cursos'),
+                if (colegio != null)
+                  Text(colegio, style: theme.textTheme.bodySmall),
+              ],
+            );
+          },
         ),
         actions: const [BotonInicio()],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _crear,
-        icon: const Icon(Icons.group_add_rounded),
-        label: const Text('Nuevo grupo'),
-      ),
+      floatingActionButton: widget.puedeAdministrar
+          ? FloatingActionButton.extended(
+              onPressed: _crear,
+              icon: const Icon(Icons.group_add_rounded),
+              label: const Text('Nuevo curso'),
+            )
+          : null,
       body: FutureBuilder<List<Grupo>>(
         future: _grupos,
         builder: (context, snapshot) {
@@ -91,8 +114,9 @@ class _PaginaGruposState extends State<PaginaGrupos> {
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
               children: [
                 Text(
-                  'Comparte el código de cada grupo con sus estudiantes: lo '
-                  'escriben al crear su cuenta y quedan en el grupo.',
+                  'Comparte el código de cada curso con sus estudiantes: lo '
+                  'escriben al crear su cuenta y quedan en el curso.'
+                  '${widget.puedeAdministrar ? '' : ' Los cursos los crea el administrador del colegio.'}',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -101,9 +125,7 @@ class _PaginaGruposState extends State<PaginaGrupos> {
                 if (grupos.isEmpty)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 32),
-                    child: Center(
-                      child: Text('Aún no hay grupos. Crea el primero.'),
-                    ),
+                    child: Center(child: Text('Aún no hay cursos.')),
                   ),
                 for (final grupo in grupos)
                   _TarjetaGrupo(
@@ -112,7 +134,11 @@ class _PaginaGruposState extends State<PaginaGrupos> {
                       await Navigator.push(
                         context,
                         MaterialPageRoute(
-                          builder: (_) => PaginaGrupo(grupo: grupo),
+                          builder: (_) => PaginaGrupo(
+                            grupo: grupo,
+                            institucionId: widget.institucionId,
+                            puedeAdministrar: widget.puedeAdministrar,
+                          ),
                         ),
                       );
                       _recargar();
@@ -164,7 +190,7 @@ class _TarjetaGrupo extends StatelessWidget {
           [
             '${grupo.estudiantes} '
                 '${grupo.estudiantes == 1 ? 'estudiante' : 'estudiantes'}',
-            if (grupo.soyMiembro) 'eres profe del grupo',
+            if (grupo.soyMiembro) 'eres profe del curso',
             if (!grupo.activo) 'archivado',
           ].join(' · '),
         ),
@@ -186,11 +212,18 @@ class _TarjetaGrupo extends StatelessWidget {
   }
 }
 
-/// Detalle de un grupo: código, personas y opciones.
+/// Detalle de un curso: código, personas y, para quien administra, opciones.
 class PaginaGrupo extends StatefulWidget {
-  const PaginaGrupo({super.key, required this.grupo});
+  const PaginaGrupo({
+    super.key,
+    required this.grupo,
+    this.institucionId,
+    this.puedeAdministrar = false,
+  });
 
   final Grupo grupo;
+  final int? institucionId;
+  final bool puedeAdministrar;
 
   @override
   State<PaginaGrupo> createState() => _PaginaGrupoState();
@@ -203,7 +236,9 @@ class _PaginaGrupoState extends State<PaginaGrupo> {
   );
 
   Future<void> _refrescar() async {
-    final grupos = await ServicioInstitucion.misGrupos();
+    final grupos = await ServicioInstitucion.misGrupos(
+      institucion: widget.institucionId,
+    );
     if (!mounted) return;
     setState(() {
       _grupo = grupos.firstWhere(
@@ -226,7 +261,7 @@ class _PaginaGrupoState extends State<PaginaGrupo> {
   }
 
   Future<void> _renombrar() async {
-    final nombre = await _pedirNombre(
+    final nombre = await pedirTextoCorto(
       context,
       titulo: 'Cambiar nombre',
       inicial: _grupo.nombre,
@@ -243,7 +278,7 @@ class _PaginaGrupoState extends State<PaginaGrupo> {
       builder: (context) => AlertDialog(
         title: const Text('¿Cambiar el código?'),
         content: const Text(
-          'El código actual dejará de funcionar. Quienes ya están en el grupo '
+          'El código actual dejará de funcionar. Quienes ya están en el curso '
           'siguen en él. Úsalo si el código llegó a quien no debía.',
         ),
         actions: [
@@ -265,11 +300,11 @@ class _PaginaGrupoState extends State<PaginaGrupo> {
   }
 
   Future<void> _agregarPersona() async {
-    final usuario = await _pedirNombre(
+    final usuario = await pedirTextoCorto(
       context,
-      titulo: 'Agregar al grupo',
+      titulo: 'Agregar al curso',
       etiqueta: '@usuario',
-      ayuda: 'Por ejemplo, otro profe de la institución.',
+      ayuda: 'Un profe o estudiante del colegio.',
     );
     if (usuario == null) return;
     await _ejecutar(
@@ -285,10 +320,10 @@ class _PaginaGrupoState extends State<PaginaGrupo> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('¿Quitar a ${m.nombreVisible} del grupo?'),
+        title: Text('¿Quitar a ${m.nombreVisible} del curso?'),
         content: const Text(
-          'Sigue en la institución con su cuenta y su progreso; solo sale de '
-          'este grupo.',
+          'Sigue en el colegio con su cuenta y su progreso; solo sale de '
+          'este curso.',
         ),
         actions: [
           TextButton(
@@ -319,41 +354,44 @@ class _PaginaGrupoState extends State<PaginaGrupo> {
       appBar: AppBar(
         title: Text(_grupo.nombre),
         actions: [
-          PopupMenuButton<String>(
-            onSelected: (opcion) => switch (opcion) {
-              'nombre' => _renombrar(),
-              'codigo' => _codigoNuevo(),
-              'archivar' => _ejecutar(
-                () => ServicioInstitucion.editarGrupo(
-                  _grupo.id,
-                  activo: !_grupo.activo,
+          if (widget.puedeAdministrar)
+            PopupMenuButton<String>(
+              onSelected: (opcion) => switch (opcion) {
+                'nombre' => _renombrar(),
+                'codigo' => _codigoNuevo(),
+                'archivar' => _ejecutar(
+                  () => ServicioInstitucion.editarGrupo(
+                    _grupo.id,
+                    activo: !_grupo.activo,
+                  ),
                 ),
-              ),
-              _ => null,
-            },
-            itemBuilder: (_) => [
-              const PopupMenuItem(
-                value: 'nombre',
-                child: Text('Cambiar nombre'),
-              ),
-              if (_grupo.activo)
+                _ => null,
+              },
+              itemBuilder: (_) => [
                 const PopupMenuItem(
-                  value: 'codigo',
-                  child: Text('Generar código nuevo'),
+                  value: 'nombre',
+                  child: Text('Cambiar nombre'),
                 ),
-              PopupMenuItem(
-                value: 'archivar',
-                child: Text(_grupo.activo ? 'Archivar grupo' : 'Reactivar'),
-              ),
-            ],
-          ),
+                if (_grupo.activo)
+                  const PopupMenuItem(
+                    value: 'codigo',
+                    child: Text('Generar código nuevo'),
+                  ),
+                PopupMenuItem(
+                  value: 'archivar',
+                  child: Text(_grupo.activo ? 'Archivar curso' : 'Reactivar'),
+                ),
+              ],
+            ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _agregarPersona,
-        icon: const Icon(Icons.person_add_alt_1_rounded),
-        label: const Text('Agregar'),
-      ),
+      floatingActionButton: widget.puedeAdministrar
+          ? FloatingActionButton.extended(
+              onPressed: _agregarPersona,
+              icon: const Icon(Icons.person_add_alt_1_rounded),
+              label: const Text('Agregar'),
+            )
+          : null,
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
         children: [
@@ -393,7 +431,7 @@ class _PaginaGrupoState extends State<PaginaGrupo> {
             const Card(
               child: ListTile(
                 leading: Icon(Icons.archive_rounded),
-                title: Text('Grupo archivado'),
+                title: Text('Curso archivado'),
                 subtitle: Text(
                   'Nadie nuevo puede unirse. Reactívalo desde el menú.',
                 ),
@@ -427,11 +465,13 @@ class _PaginaGrupoState extends State<PaginaGrupo> {
                 ),
                 title: Text(m.nombreVisible),
                 subtitle: Text('@${m.username}'),
-                trailing: IconButton(
-                  tooltip: 'Quitar del grupo',
-                  icon: const Icon(Icons.person_remove_rounded),
-                  onPressed: () => _quitar(m),
-                ),
+                trailing: widget.puedeAdministrar
+                    ? IconButton(
+                        tooltip: 'Quitar del curso',
+                        icon: const Icon(Icons.person_remove_rounded),
+                        onPressed: () => _quitar(m),
+                      )
+                    : null,
               );
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -450,7 +490,7 @@ class _PaginaGrupoState extends State<PaginaGrupo> {
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 12),
                       child: Text(
-                        'Aún no hay estudiantes. Comparte el código del grupo.',
+                        'Aún no hay estudiantes. Comparte el código del curso.',
                       ),
                     ),
                   for (final m in estudiantes) fila(m),
@@ -464,13 +504,14 @@ class _PaginaGrupoState extends State<PaginaGrupo> {
   }
 }
 
-/// Pide un texto corto (nombre del grupo o @usuario).
-Future<String?> _pedirNombre(
+/// Pide un texto corto (nombre de un curso o colegio, o un @usuario).
+Future<String?> pedirTextoCorto(
   BuildContext context, {
   required String titulo,
   String inicial = '',
-  String etiqueta = 'Nombre del grupo',
+  String etiqueta = 'Nombre del curso',
   String ayuda = 'Por ejemplo: 7°A 2027',
+  int largoMaximo = 40,
 }) {
   final controlador = TextEditingController(text: inicial);
   return showDialog<String>(
@@ -486,7 +527,7 @@ Future<String?> _pedirNombre(
         content: TextField(
           controller: controlador,
           autofocus: true,
-          maxLength: 40,
+          maxLength: largoMaximo,
           decoration: InputDecoration(labelText: etiqueta, helperText: ayuda),
           onSubmitted: (_) => listo(),
         ),

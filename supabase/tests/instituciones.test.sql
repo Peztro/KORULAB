@@ -165,7 +165,7 @@ select is(
 -- Grupos
 select throws_ok(
   $$ select public.crear_grupo('8C') $$,
-  'P0001', 'Solo profes y administradores pueden crear grupos.',
+  'P0001', 'Solo los administradores pueden crear cursos.',
   'un estudiante no crea grupos'
 );
 select is(
@@ -203,23 +203,24 @@ select throws_ok(
   'no registra autorizaciones de otro colegio'
 );
 select throws_ok(
-  $$ select public.cambiar_miembro_grupo(901, 'zoe_prueba', true) $$,
-  'P0001', 'No encontramos a esa persona en la institución.',
-  'no mete en su grupo a alguien de otro colegio'
+  $$ select public.cambiar_miembro_grupo(901, 'pablo_prueba', true) $$,
+  'P0001', 'Solo los administradores pueden cambiar quién está en un curso.',
+  'un profe no cambia quién está en un curso'
 );
 select throws_ok(
   $$ select public.miembros_grupo(903) $$,
   'P0001', 'No encontramos ese grupo.',
   'no ve los miembros de un grupo de otro colegio'
 );
-select matches(
-  public.crear_grupo('8C') ->> 'codigo', '^[A-Z2-9]{8}$',
-  'el profe crea un grupo con un código de 8 caracteres'
+select throws_ok(
+  $$ select public.crear_grupo('8C') $$,
+  'P0001', 'Solo los administradores pueden crear cursos.',
+  'un profe no crea cursos'
 );
 select ok(
-  exists (select 1 from public.grupo_miembros m join public.grupos g on g.id = m.grupo_id
-          where g.nombre = '8C' and m.user_id = '33333333-3333-3333-3333-333333333333'),
-  'el profe queda en el grupo que crea'
+  (select bool_and(g ->> 'codigo' is not null)
+   from jsonb_array_elements(public.mis_grupos()) g),
+  'el profe ve los códigos de los cursos de su colegio'
 );
 
 -- Aviso general del profe 2: solo para el colegio 2.

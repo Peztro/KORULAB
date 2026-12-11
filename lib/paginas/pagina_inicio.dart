@@ -18,6 +18,7 @@ import '../paginas/pagina_politica.dart';
 import '../servicios/servicio_privacidad.dart';
 import '../servicios/servicio_institucion.dart';
 import '../paginas/pagina_grupos.dart';
+import '../paginas/pagina_panel_korulab.dart';
 import '../tema/tema_korulab.dart';
 import '../widgets/aviso_reciente.dart';
 import '../widgets/ui_koru.dart';
@@ -636,7 +637,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _abrirGrupos() => Navigator.push(
     context,
-    MaterialPageRoute(builder: (_) => const PaginaGrupos()),
+    MaterialPageRoute(
+      builder: (_) => PaginaGrupos(
+        puedeAdministrar:
+            _role == DBService.roleAdmin || ServicioInstitucion.esSuperadmin,
+      ),
+    ),
+  );
+
+  Future<void> _abrirPanelKorulab() => Navigator.push(
+    context,
+    MaterialPageRoute(builder: (_) => const PaginaPanelKorulab()),
   );
 
   Future<void> _abrirModeracion() async {
