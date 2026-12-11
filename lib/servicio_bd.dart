@@ -10,6 +10,7 @@ import 'modelos/perfil.dart';
 import 'servicios/koru_controlador.dart';
 import 'servicios/servicio_biometrico.dart';
 import 'servicios/sesion_actual.dart';
+import 'servicios/servicio_institucion.dart';
 import 'servicios/recordatorios.dart';
 import 'servicios/servicio_push.dart';
 
@@ -1295,6 +1296,7 @@ class DBService {
     required String username,
     required String email,
     required String password,
+    String? codigoGrupo,
   }) async {
     final normalizedUsername = normalizeUsername(username);
     if (!isValidUsername(normalizedUsername) ||
@@ -1306,7 +1308,12 @@ class DBService {
       final response = await _db.auth.signUp(
         email: email.trim(),
         password: password,
-        data: {'username': normalizedUsername},
+        data: {
+          'username': normalizedUsername,
+          // La base de datos la pone en la institución y el grupo del código.
+          if (codigoGrupo != null && codigoGrupo.isNotEmpty)
+            'codigo_grupo': codigoGrupo,
+        },
       );
       // Con "Confirm email" activo, un correo repetido devuelve identities vacío.
       if (response.user?.identities?.isEmpty ?? false) {
@@ -1727,6 +1734,7 @@ class DBService {
       _cachedUsername = null;
       _roleCache.clear();
       SesionActual.instancia.limpiar();
+      ServicioInstitucion.limpiar();
       KoruControlador.instancia.reiniciar();
       BiometricAuthService.olvidarVerificacion();
       return true;

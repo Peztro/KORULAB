@@ -1,5 +1,28 @@
 # Historial de cambios
 
+## 12 de diciembre de 2026
+
+### Instituciones y grupos (fase 1)
+- Cada colegio es un espacio aislado: perfiles, amigos, chats, Korublog,
+  avisos, PQRS, unidades, tareas, ranking, moderación y panel del profe
+  solo muestran a los de la misma institución. Todo lo existente quedó en la
+  institución 1.
+- Grupos (cursos) con un código de 8 caracteres. Al registrarse se escribe
+  el código del grupo y la app confirma a qué grupo y colegio entra. Una
+  cuenta sin institución ve la pantalla *Únete a tu grupo*.
+- Profes y administradores: menú *Mi colegio → Grupos* para crear grupos,
+  copiar el código, ver y quitar personas, archivar y generar código nuevo.
+- El ranking de DiverKoru es del colegio (y ya acepta un grupo, para la
+  fase 4). `enviar-push` manda avisos y tareas solo al colegio.
+- La exigencia de autorización del acudiente pasó a cada institución.
+- Migración `20261212000000_instituciones_y_grupos.sql` y 36 pruebas pgTAP
+  (`supabase/tests/instituciones.test.sql`).
+- `20261213000000_colegio_testers.sql`: `koruadm` y `korucol` son los
+  superadmin; la institución 1 se llama "Cuentas testers" y sus profes y
+  estudiantes quedaron en "Grupo prueba".
+- La bienvenida de Koru sale después del código del grupo, la política y el
+  cambio de contraseña, no encima de ellos.
+
 ## 10 de diciembre de 2026
 
 ### Protección de datos (Ley 1581)

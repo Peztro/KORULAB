@@ -25,6 +25,9 @@ insert into auth.users (id, email, raw_user_meta_data) values
   ('33333333-3333-3333-3333-333333333333', 'profe@prueba.test', '{"username": "profe_prueba"}');
 update public.profiles set role = 'teacher'
 where id = '33333333-3333-3333-3333-333333333333';
+-- Todos en la institución 1 (la que crea la migración de instituciones).
+update public.profiles set institucion_id = 1
+where username in ('ana_prueba', 'beto_prueba', 'profe_prueba');
 
 -- ===========================================================================
 -- Sin sesión y sin permisos

@@ -16,6 +16,8 @@ import '../paginas/pagina_moderacion.dart';
 import '../paginas/pagina_nueva_contrasena.dart';
 import '../paginas/pagina_politica.dart';
 import '../servicios/servicio_privacidad.dart';
+import '../servicios/servicio_institucion.dart';
+import '../paginas/pagina_grupos.dart';
 import '../tema/tema_korulab.dart';
 import '../widgets/aviso_reciente.dart';
 import '../widgets/ui_koru.dart';
@@ -444,12 +446,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _recordatoriosPara = null;
         _alCambiarProgreso();
         unawaited(_cargarReportesPendientes());
-        if (role == DBService.roleStudent) {
-          unawaited(
-            MascotaGuia.mostrarSiEsPrimeraVez(context, _currentUsername),
-          );
-          _saludoDeKoru();
-        }
+        if (role == DBService.roleStudent) unawaited(_bienvenidaDeKoru());
       }
     } catch (error) {
       debugPrint('No se pudo cargar el rol de la cuenta: $error');
@@ -461,33 +458,61 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   /// Al entrar: huella (si está activada) y, si la contraseña es temporal,
   /// obligar a crear una propia.
+  /// Se completa cuando terminan los pasos obligatorios de la entrada
+  /// (grupo, política, contraseña). Con true, ya se puede mostrar la guía de
+  /// Koru; con false no (por ejemplo, el inicio se volvió a abrir al unirse
+  /// a un grupo y allá se mostrará).
+  final _entradaLista = Completer<bool>();
+
   Future<void> _controlesDeEntrada() async {
+    var seguir = false;
+    try {
+      seguir = await _pasosDeEntrada();
+    } finally {
+      if (!_entradaLista.isCompleted) _entradaLista.complete(seguir && mounted);
+    }
+  }
+
+  Future<bool> _pasosDeEntrada() async {
     await _checkBiometricOnEntry();
-    if (!mounted) return;
+    if (!mounted) return false;
+    // Sin institución todavía: primero tiene que unirse a su grupo. Después
+    // se vuelve a abrir el inicio para cargar todo con su colegio.
+    final tieneInstitucion = await _revisarInstitucion();
+    if (!mounted || !tieneInstitucion) return false;
     // Política de tratamiento de datos: hay que aceptar la versión actual.
     final acepto = await ServicioPrivacidad.revisarAlEntrar(_currentUsername);
-    if (!mounted) return;
+    if (!mounted) return false;
     if (!acepto) {
       await WidgetsBinding.instance.endOfFrame;
-      if (!mounted) return;
-      await Navigator.of(context).push(
+      if (!mounted) return false;
+      final aceptada = await Navigator.of(context).push<bool>(
         MaterialPageRoute(
           fullscreenDialog: true,
           builder: (_) => const PaginaPolitica(paraAceptar: true),
         ),
       );
-      if (!mounted) return;
+      // Si cerró sesión desde la política, no hay nada más que mostrar.
+      if (!mounted || aceptada != true) return false;
     }
-    if (!DBService.debeCambiarContrasena) return;
+    if (!DBService.debeCambiarContrasena) return true;
     // Espera a que termine de pintarse el inicio antes de navegar.
     await WidgetsBinding.instance.endOfFrame;
-    if (!mounted) return;
+    if (!mounted) return false;
     await Navigator.of(context).push(
       MaterialPageRoute(
         fullscreenDialog: true,
         builder: (_) => const NuevaContrasenaPage(),
       ),
     );
+    return mounted;
+  }
+
+  /// Guía de la primera vez y saludo de Koru, después de la entrada.
+  Future<void> _bienvenidaDeKoru() async {
+    if (!await _entradaLista.future || !mounted) return;
+    await MascotaGuia.mostrarSiEsPrimeraVez(context, _currentUsername);
+    if (mounted) _saludoDeKoru();
   }
 
   Future<void> _checkBiometricOnEntry() async {
@@ -577,6 +602,42 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final n = await ServicioSeguridad.pendientes();
     if (mounted) setState(() => _reportesPendientes = n);
   }
+
+  /// Devuelve false si tuvo que pedir el código del grupo (en ese caso el
+  /// inicio se vuelve a abrir al unirse).
+  Future<bool> _revisarInstitucion() async {
+    try {
+      if (await ServicioInstitucion.cargar()) return true;
+    } catch (e) {
+      // Sin conexión no se bloquea: se revisa la próxima vez.
+      debugPrint('No se pudo cargar la institución: $e');
+      return true;
+    }
+    if (!mounted) return false;
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return false;
+    final unido = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => const PaginaUnirseGrupo(),
+      ),
+    );
+    if (unido == true && mounted) {
+      unawaited(
+        Navigator.of(context).pushNamedAndRemoveUntil(
+          '/home',
+          (_) => false,
+          arguments: _currentUsername,
+        ),
+      );
+    }
+    return false;
+  }
+
+  Future<void> _abrirGrupos() => Navigator.push(
+    context,
+    MaterialPageRoute(builder: (_) => const PaginaGrupos()),
+  );
 
   Future<void> _abrirModeracion() async {
     await Navigator.push(

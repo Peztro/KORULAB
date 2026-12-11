@@ -3,6 +3,21 @@
 Todo esto se hace desde la pestaña **Panel**, que es la primera para las
 cuentas con rol de profe.
 
+## 0. Tus grupos
+
+En el menú lateral, **Mi colegio → Grupos**:
+
+- **Nuevo grupo:** escribe el nombre (por ejemplo "7°A 2027"). Quedas como
+  profe del grupo y aparece su **código** de 8 caracteres.
+- **Comparte el código** con tus estudiantes (toca el código para copiarlo).
+  Lo escriben al crear su cuenta; la app les confirma el grupo y el colegio.
+  Quien ya tenía cuenta sin colegio lo escribe al entrar.
+- Dentro del grupo ves profes y estudiantes, puedes **agregar** a otro profe
+  por su @usuario, **quitar** a alguien, cambiar el nombre, **archivarlo** o
+  **generar un código nuevo** si el actual llegó a quien no debía.
+
+Solo ves y le escribes a personas de tu colegio.
+
 ## 1. Crear o editar una unidad
 
 1. **Panel → Agregar unidad a Ruta Eko** crea una unidad. Para editar una que
@@ -48,8 +63,8 @@ las verás escritas y puedes cambiarlas.
 La tarea queda **hecha** cuando el estudiante termina todas las actividades
 de la unidad. Para editarla o borrarla, usa el menú **⋮** de la tarea.
 
-> Por ahora las tareas llegan a **todos** los estudiantes. Cuando existan los
-> grupos o cursos por salón, se podrán asignar a un grupo.
+> Por ahora las tareas llegan a **todos** los estudiantes de tu colegio.
+> Más adelante se podrán asignar a un grupo.
 
 ## 3. Ver el avance (panel)
 

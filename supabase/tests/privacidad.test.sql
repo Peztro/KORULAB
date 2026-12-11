@@ -17,6 +17,9 @@ insert into auth.users (id, email, raw_user_meta_data) values
   ('33333333-3333-3333-3333-333333333333', 'profe@prueba.test', '{"username": "profe_prueba"}');
 update public.profiles set role = 'teacher'
 where id = '33333333-3333-3333-3333-333333333333';
+-- Todos en la institución 1 (la que crea la migración de instituciones).
+update public.profiles set institucion_id = 1
+where username in ('ana_prueba', 'beto_prueba', 'profe_prueba');
 insert into public.friendships (requester_id, addressee_id, status) values
   ('11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', 'accepted');
 insert into public.user_progress (username) values ('beto_prueba');
@@ -103,8 +106,7 @@ select throws_ok(
 -- Exigiendo autorización
 -- ===========================================================================
 reset role;
-update public.configuracion set valor = 'true'
-where clave = 'exigir_autorizacion_acudiente';
+update public.instituciones set exigir_autorizacion_acudiente = true where id = 1;
 set local role authenticated;
 
 select is(

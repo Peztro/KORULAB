@@ -247,6 +247,16 @@ extension _MenuInicio on _HomePageState {
                       subtitle: 'Escríbele al equipo de Korulab',
                       onTap: _openSupportPage,
                     ),
+                  if (_role == DBService.roleTeacher || isAdmin) ...[
+                    section('Mi colegio'),
+                    item(
+                      icon: Icons.groups_rounded,
+                      color: koru.hoja,
+                      title: 'Grupos',
+                      subtitle: 'Cursos y códigos para unirse',
+                      onTap: _abrirGrupos,
+                    ),
+                  ],
                   section('Cuenta'),
                   item(
                     icon: Icons.settings_rounded,

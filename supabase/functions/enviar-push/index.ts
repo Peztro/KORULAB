@@ -195,7 +195,9 @@ async function avisoDeMensajePrivado(id: number): Promise<Aviso | null> {
 async function avisoGeneral(id: number): Promise<Aviso | null> {
   const { data: m } = await admin
     .from('messages')
-    .select('sender_username, recipient_username, title, message, created_at')
+    .select(
+      'sender_username, recipient_username, title, message, created_at, institucion_id',
+    )
     .eq('id', id)
     .maybeSingle();
   if (!m || !reciente(m.created_at)) return null;
@@ -203,10 +205,15 @@ async function avisoGeneral(id: number): Promise<Aviso | null> {
   const remitente = ((m.sender_username as string) ?? '').toLowerCase();
   const para = ((m.recipient_username as string) ?? '').toLowerCase();
   let consulta = admin.from('profiles').select('id, username');
-  consulta =
-    para === '*'
-      ? consulta.neq('username', remitente)
-      : consulta.eq('username', para);
+  if (para === '*') {
+    // Un aviso general es solo para el colegio de quien lo envía.
+    if (m.institucion_id == null) return null;
+    consulta = consulta
+      .neq('username', remitente)
+      .eq('institucion_id', m.institucion_id);
+  } else {
+    consulta = consulta.eq('username', para);
+  }
   const { data: perfiles } = await consulta;
 
   return {
@@ -364,14 +371,16 @@ async function avisoDeRetoResuelto(id: number): Promise<Aviso | null> {
 async function avisoDeTarea(id: number): Promise<Aviso | null> {
   const { data: t } = await admin
     .from('tareas')
-    .select('profesor_username, titulo, fecha_limite, creado')
+    .select('profesor_username, titulo, fecha_limite, creado, institucion_id')
     .eq('id', id)
     .maybeSingle();
-  if (!t || !reciente(t.creado)) return null;
+  if (!t || !reciente(t.creado) || t.institucion_id == null) return null;
+  // Solo a los estudiantes del colegio de la tarea.
   const { data: estudiantes } = await admin
     .from('profiles')
     .select('id')
-    .eq('role', 'student');
+    .eq('role', 'student')
+    .eq('institucion_id', t.institucion_id);
   const limite = new Date(`${t.fecha_limite}T12:00:00`).toLocaleDateString(
     'es-CO',
     { weekday: 'long', day: 'numeric', month: 'long' },

@@ -37,13 +37,13 @@ aceptarla. Cada aceptación queda guardada con su versión y fecha (tabla
 
 - Un profe o administrador entra a *Perfiles de estudiantes → (estudiante)*
   y activa **Autorización del acudiente recibida**.
-- Mientras el colegio no lo exija, la app funciona igual para todos. Para
+- Cada institución decide. Mientras no lo exija, la app funciona igual para todos. Para
   **exigirla** (sin autorización: sin chats ni fotos), un administrador
   ejecuta en el SQL Editor de Supabase:
 
   ```sql
-  update public.configuracion set valor = 'true'
-  where clave = 'exigir_autorizacion_acudiente';
+  update public.instituciones set exigir_autorizacion_acudiente = true
+  where id = 1;  -- el id de la institución
   ```
 
   Conviene activarlo **después** de registrar las autorizaciones que ya

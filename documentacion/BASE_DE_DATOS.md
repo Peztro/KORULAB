@@ -132,6 +132,54 @@ premios, edita esa función.
   número de estudiantes.
 - Ambas exigen `is_staff()`.
 
+## Instituciones y grupos
+
+Migración `20261212000000_instituciones_y_grupos.sql`. Cada colegio es un
+espacio aislado. Todo lo que existía quedó en la institución 1.
+
+- `instituciones`: nombre y `exigir_autorizacion_acudiente` (antes estaba en
+  la tabla `configuracion`, que se eliminó).
+- `profiles.institucion_id`: a qué colegio pertenece la cuenta. `null` = aún
+  no ha entrado con un código; la app le pide el código del grupo.
+- `profiles.superadmin`: la cuenta de KORULAB (`koruadm`). Ve los perfiles y
+  las PQRS de todas las instituciones y puede crear instituciones.
+- `grupos` (curso, con `codigo` de 8 caracteres) y `grupo_miembros`.
+- Ayudantes: `mi_institucion()`, `misma_institucion(uuid)`,
+  `usuario_de_mi_institucion(text)`, `is_superadmin()`.
+- Funciones: `validar_codigo_grupo` (también sin sesión), `unirme_a_grupo`,
+  `crear_grupo`, `editar_grupo` (nombre, archivar, código nuevo),
+  `cambiar_miembro_grupo`, `mis_grupos`, `miembros_grupo`,
+  `mi_institucion_info`, `crear_institucion`.
+- Registro: si el metadato `codigo_grupo` es válido, `handle_new_user` crea
+  el perfil en esa institución y lo mete al grupo.
+- Nadie puede cambiar su `institucion_id` (lo protege
+  `guard_profile_update`), salvo `unirme_a_grupo` cuando aún no tiene.
+
+**Qué queda aislado por institución:** `public_profiles`, `profiles`,
+`get_public_profile`, solicitudes de amistad, amistad automática con profes,
+`can_message`, Korublog, avisos generales (`'*'`), PQRS, unidades y
+lecciones de los profes, tareas, `ranking_diverkoru` (con `p_grupo` opcional
+para el ranking de un grupo), `avance_curso`, `resumen_respuestas`,
+moderación, autorizaciones y `admin_delete_user`. `enviar-push` manda los
+avisos generales y las tareas solo a los de esa institución.
+
+Las tablas con contenido (`discussion_spaces`, `discussion_replies`,
+`messages`, `support_requests`, `teacher_courses`, `teacher_lessons`,
+`tareas`) tienen `institucion_id`; el disparador `_poner_institucion` lo
+llena con la de quien crea la fila y no deja cambiarlo.
+
+**Crear una institución nueva** (en el SQL Editor):
+
+```sql
+insert into public.instituciones (nombre) values ('Colegio Nuevo') returning id;
+-- con ese id, su primer grupo:
+insert into public.grupos (institucion_id, nombre, codigo)
+values (<id>, 'Profes', public._nuevo_codigo_grupo()) returning codigo;
+```
+
+El coordinador crea su cuenta con ese código y luego, desde *Roles*, el
+administrador de KORULAB lo vuelve administrador de la institución.
+
 ## Protección de datos
 
 Migración `20261211000000_privacidad_y_autorizaciones.sql`. Los documentos
@@ -143,8 +191,8 @@ están en [legal/](legal/README.md).
   acudiente de un estudiante. La registra un profe o administrador con
   `marcar_autorizacion_acudiente(usuario, recibida, nota)` y la consulta con
   `estado_autorizacion_acudiente(usuario)`.
-- `configuracion`: `exigir_autorizacion_acudiente` (empieza en `false`).
-  Si es `true`, `puede_socializar()` es falso para estudiantes sin
+- `instituciones.exigir_autorizacion_acudiente` (empieza en `false`; antes
+  estaba en la tabla `configuracion`). Si es `true`, `puede_socializar()` es falso para estudiantes sin
   autorización: `can_message` lo rechaza y las políticas de Storage no dejan
   subir a `profile-images` ni a `chat-images`.
 - `mi_privacidad()`: versión aceptada, autorización y si puede socializar.

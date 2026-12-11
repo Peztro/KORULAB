@@ -3,6 +3,7 @@ import 'widgets/auth_layout.dart';
 import 'servicio_bd.dart';
 import 'paginas/pagina_politica.dart';
 import 'servicios/servicio_privacidad.dart';
+import 'servicios/servicio_institucion.dart';
 
 class RegisterPage extends StatefulWidget {
   const RegisterPage({super.key});
@@ -12,6 +13,7 @@ class RegisterPage extends StatefulWidget {
 }
 
 class _RegisterPageState extends State<RegisterPage> {
+  final _codigoController = TextEditingController();
   final _usernameController = TextEditingController();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
@@ -60,9 +62,25 @@ class _RegisterPageState extends State<RegisterPage> {
       return;
     }
 
+    final codigo = ServicioInstitucion.normalizarCodigo(_codigoController.text);
+    if (codigo.length != 8) {
+      _showSnackBar('Escribe el código de tu grupo (8 letras y números)');
+      return;
+    }
+
     setState(() => _isLoading = true);
 
     try {
+      // El código debe llevar a un grupo; se confirma antes de crear la cuenta.
+      final destino = await ServicioInstitucion.validarCodigo(codigo);
+      if (destino == null) {
+        _showSnackBar(
+          'Ese código no existe o ya no está activo. Pídeselo a tu profe.',
+        );
+        return;
+      }
+      if (!await _confirmarGrupo(destino.grupo, destino.institucion)) return;
+
       // Verificar si el usuario ya existe
       final usernameExists = await DBService.usernameExists(username);
       if (usernameExists) {
@@ -83,6 +101,7 @@ class _RegisterPageState extends State<RegisterPage> {
         username: username,
         email: email,
         password: password,
+        codigoGrupo: codigo,
       );
 
       if (success) {
@@ -103,6 +122,29 @@ class _RegisterPageState extends State<RegisterPage> {
     }
   }
 
+  Future<bool> _confirmarGrupo(String grupo, String institucion) async {
+    if (!mounted) return false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        icon: const Icon(Icons.groups_rounded),
+        title: const Text('¿Es tu grupo?'),
+        content: Text('Vas a entrar a $grupo en $institucion.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('No'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Sí, continuar'),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
   void _showSnackBar(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(
@@ -112,6 +154,7 @@ class _RegisterPageState extends State<RegisterPage> {
 
   @override
   void dispose() {
+    _codigoController.dispose();
     _usernameController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
@@ -149,6 +192,19 @@ class _RegisterPageState extends State<RegisterPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            TextField(
+              controller: _codigoController,
+              enabled: !_isLoading,
+              textCapitalization: TextCapitalization.characters,
+              textInputAction: TextInputAction.next,
+              decoration: const InputDecoration(
+                labelText: 'Código de tu grupo',
+                hintText: 'ABCD-EF23',
+                helperText: 'Te lo da tu profe.',
+                prefixIcon: Icon(Icons.groups_rounded),
+              ),
+            ),
+            const SizedBox(height: 14),
             TextField(
               controller: _usernameController,
               enabled: !_isLoading,
